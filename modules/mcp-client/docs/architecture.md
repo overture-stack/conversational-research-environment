@@ -43,15 +43,16 @@ flowchart LR
     wrap -->|"Streamable HTTP,<br/>revision 2026-07-28,<br/>http and https only"| server
 ```
 
-| File                  | Owns                                                                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `client.ts`           | `McpClient`: SDK client options, the scheme and credential checks, reading the surface, and the four request methods.                 |
-| `confirmationLoop.ts` | `runConfirmationLoop`: sending each leg, `input_required` rounds, questions to the resolver, timing. Knows nothing of the SDK client. |
-| `fetch.ts`            | `toSdkFetch`, which hands the host's `Fetch` to the SDK as a string-only call after `assertHttpScheme` refuses any other scheme.      |
-| `outcomes.ts`         | The `CallOutcome` types, and `classifyError`, which maps whatever a leg threw to one outcome.                                         |
-| `outputValidation.ts` | Compiling each snapshot's `outputSchema`s on a fresh Ajv instance, and checking a tool's final result against them.                   |
-| `surface.ts`          | Building the snapshot from named fields, canonical JSON, and the SHA-256 hash.                                                        |
-| `types.ts`            | `InputResolver`, `InputQuestion`, `RoundInfo`, `CallOptions`, `Fetch`, and the SDK types re-exported for hosts.                       |
+| File                  | Owns                                                                                                                                                                              |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client.ts`           | `McpClient`: SDK client options, the scheme and credential checks, reading the surface, and the four request methods.                                                             |
+| `confirmationLoop.ts` | `runConfirmationLoop`: sending each leg, `input_required` rounds, questions to the resolver, timing. Knows nothing of the SDK client.                                             |
+| `fetch.ts`            | `toSdkFetch`, which hands the host's `Fetch` to the SDK as a string-only call after `assertHttpScheme` refuses any other scheme, and bounds every response by `maxResponseBytes`. |
+| `operations.ts`       | `Operations`, which records the operation each request belongs to, by its correlation id, so a refused response ends that operation alone.                                        |
+| `outcomes.ts`         | The `CallOutcome` types, and `classifyError`, which maps whatever a leg threw to one outcome.                                                                                     |
+| `outputValidation.ts` | Compiling each snapshot's `outputSchema`s on a fresh Ajv instance, and checking a tool's final result against them.                                                               |
+| `surface.ts`          | Building the snapshot from named fields, canonical JSON, and the SHA-256 hash.                                                                                                    |
+| `types.ts`            | `InputResolver`, `InputQuestion`, `RoundInfo`, `CallOptions`, `Fetch`, and the SDK types re-exported for hosts.                                                                   |
 
 **Not in this module:** models, tool-name namespacing, approvals, event formatting, retries, the timer on waiting for a person, and anything specific to Arranger. Those belong to the host.
 
@@ -156,6 +157,40 @@ sequenceDiagram
 A schema over `MAX_OUTPUT_SCHEMA_BYTES` (64 KiB) or deeper than `MAX_OUTPUT_SCHEMA_DEPTH` (32 levels) is never compiled, since it comes from the server. The tool still runs, and each of its results is `output_invalid`.
 
 **Tested in** `client.test.ts` (output checks, rejected calls) and `outputValidation.test.ts`.
+
+## Bounding responses
+
+`toSdkFetch` counts every response before the SDK parses it, against `maxResponseBytes`.
+
+**How a body is counted depends on how it is read, not on its `Content-Type`.** The SDK reads `.body` only to feed its event-stream parser, and reads every other body whole, error responses and OAuth included, whatever they are labelled. So the wrapper keeps the platform's own `Response` and defines on it:
+
+- **`body`**: the original stream through a counter that restarts at the end of each event. A line ends at CRLF, LF or CR, CRLF being one ending, and an empty line ends an event, as the parser reads them. Restarting anywhere earlier would let one event grow without a limit while the parser kept collecting it.
+- **`text`, `json`, `arrayBuffer`, `blob`, `formData` and `bytes`**: the whole body through one counter.
+- **`clone`**: the platform's clone, counted the same way, since a clone drops whatever was defined on the instance.
+
+Keeping the platform's object keeps its `url`, `redirected`, `type` and `bodyUsed`. A status that never carries a body (101, 103, 204, 205, 304) is returned as it came, and if a host's `fetch` returns a body for one anyway, it reads as empty and the request is aborted.
+
+**Past the limit the request is aborted, not only its body cancelled**, through a controller joined to the SDK's signal, since under Electron's `net.fetch` a cancelled body leaves the connection open. The order is fixed:
+
+1. `onRefused` is called, synchronously, which ends the operation the request belongs to.
+2. The request is aborted with the `ResponseTooLargeError`.
+3. The read fails with the same error.
+
+The operation has to end first because the SDK swallows a failed read of an error response and reports an ordinary HTTP error instead. Ending it first makes the refusal, not that error, set the outcome.
+
+**Each request carries a correlation id tying it to the operation that sent it.** `Operations` gives every call and every surface read its own `AbortController`, and every request the operation sends a fresh id in the `x-mcp-client-correlation-id` header, recorded only while that request is in flight. The wrapper removes the header before the host's `fetch` sees it.
+
+| A refused request                                                          | Ends                                                                |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Carries the correlation id of a request in flight                          | That call or surface read                                           |
+| Carries an id no longer in flight, such as a late event on a call's stream | Nothing                                                             |
+| Carries no id, during the SDK's `connect`                                  | The connect                                                         |
+| Belongs to the change-notification stream, at any time                     | Nothing; the SDK reports it to `onError`                            |
+| Carries no id after connecting, such as a sign-in request during a call    | Nothing directly; the failed read reaches the request waiting on it |
+
+Correlation ids are needed because the SDK keeps reading a call's event stream after its result arrives, so a refusal can come long after its call. The connect window is needed because the SDK sends its version probe with neither this client's headers nor its signal. A connect or surface read ended this way throws the `ResponseTooLargeError` itself, rather than the timeout the SDK reports.
+
+**Tested in** `fetch.test.ts` (counting, line endings, clones, statuses without a body, the correlation id) and `client.test.ts` (`a response size limit`: each operation ending at once, the connection closing, late and resumed events, OAuth, the option's range).
 
 ## The confirmation loop
 
@@ -263,7 +298,9 @@ When a request leg throws, `classifyError` picks the outcome. The checks run top
 
 ```mermaid
 flowchart TD
-    thrown(["A request leg threw"]) --> aborted{"Caller's signal aborted?"}
+    thrown(["A request leg threw"]) --> refused{"The call ended by a refused response,<br/>or a ResponseTooLargeError thrown?"}
+    refused -->|"yes"| tooLarge(["transport_error:<br/>response_too_large"])
+    refused -->|"no"| aborted{"Caller's signal aborted?"}
     aborted -->|"yes"| cancelled(["cancelled"])
     aborted -->|"no"| protocol{"ProtocolError?"}
     protocol -->|"yes"| state{"-32602 with<br/>data.reason invalid_request_state,<br/>on a leg that echoed a requestState?"}
@@ -280,10 +317,11 @@ flowchart TD
     notConnected -->|"no"| unknown(["transport_error:<br/>unknown"])
 ```
 
-- **Abort is checked first** because the SDK reports a caller's abort the same way as a timeout. Only the caller's own signal tells the two apart.
+- **A refused response is checked first.** The client ends the call by aborting its own signal, and the SDK reports that abort as a `RequestTimeout` with no cause, so the reason on the call's own signal is what identifies it. It also wins over a caller's abort that arrived at the same time.
+- **The caller's abort is checked next** because the SDK reports a caller's abort the same way as a timeout. Only the caller's own signal tells the two apart.
 - **A refused state counts only on a leg that echoed one.** On the first leg, `-32602` is an ordinary `rejected`.
 - **An undecodable reply is a `transport_error`**, not `rejected`, because whether the tool ran is unknown.
-- **A `TypeError` is a failed `fetch`**, which the SDK passes through unwrapped. That includes `UnsupportedSchemeError`, so an address refused for its scheme is a `network` failure. A host's `fetch` must reject a network failure with a `TypeError` for it to count. Nothing converts other errors, so a bug in a host's `fetch` reports as `unknown`.
+- **Any other `TypeError` is a failed `fetch`**, which the SDK passes through unwrapped. That includes `UnsupportedSchemeError`, so an address refused for its scheme is a `network` failure. A host's `fetch` must reject a network failure with a `TypeError` for it to count. Nothing converts other errors, so a bug in a host's `fetch` reports as `unknown`.
 
 **Tested in** `outcomes.test.ts`, `client.test.ts` (timeouts, aborts, lost connections, 401 retries, and `a given fetch` for refused schemes and rejections that aren't a `TypeError`) and `fetch.test.ts`.
 

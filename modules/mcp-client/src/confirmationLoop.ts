@@ -31,7 +31,10 @@ export type ConfirmationLoopOptions = {
 	resolver?: InputResolver;
 	/** @defaultValue {@link DEFAULT_MAX_ROUNDS} */
 	maxRounds?: number;
+	/** The caller's signal. */
 	signal?: AbortSignal;
+	/** Why the client ended a leg itself, such as a refused response, or `undefined` if it did not. */
+	stopReason?: () => unknown;
 	onRound?: (round: RoundInfo) => void;
 };
 
@@ -130,8 +133,9 @@ export const runConfirmationLoop = async <T>({
 	send,
 	resolver,
 	maxRounds = DEFAULT_MAX_ROUNDS,
-	signal,
 	onRound,
+	signal,
+	stopReason,
 }: ConfirmationLoopOptions): Promise<CallOutcome<T>> => {
 	const started = performance.now();
 	let waitingMs = 0;
@@ -160,6 +164,7 @@ export const runConfirmationLoop = async <T>({
 					classifyError(error, {
 						aborted: signal?.aborted ?? false,
 						carriedRequestState: retry.requestState !== undefined,
+						stopReason: stopReason?.(),
 						waitedMs: Math.round(lastWaitMs),
 					}),
 				);

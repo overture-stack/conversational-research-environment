@@ -11,15 +11,6 @@
 **Fix:** Run validation under a time limit, for example in a worker, or configure Ajv's regular expressions with a linear-time engine. Report a validation that does not finish as `output_invalid`. Test that it ends within the limit.
 **Standalone:** yes
 
-### Responses from a server must have a size limit
-
-**File:** `modules/mcp-client/src/fetch.ts` (`toSdkFetch`)
-**Severity:** blocks publishing `mcp-client` (MCP host plan §4.1), and must be fixed before the CRE desktop app ships, since users can add their own servers (plan §2.4)
-**Kind:** hardening
-**Issue:** A response body must be bounded before the SDK parses it, for list results, call results and OAuth responses alike.
-**Fix:** In `toSdkFetch`, which every request goes through, stop reading past a configured byte limit and report that as `transport_error`. Past the limit, abort the request through an `AbortController` joined to the caller's signal, not only cancel the body: under Electron's `net.fetch`, a cancelled body leaves the connection open ([`fetch-option.md`](docs/mcp-host/fetch-option.md#8-fixes-needed-under-every-option) §8). Cap each event of an event stream, not the stream's total, since a change-notification stream stays open for the client's life. Set the limit to allow an Arranger tool result of about 15 MiB. Test with an oversized `tools/list` and an oversized tool result, and that each ends the connection.
-**Standalone:** yes
-
 ### An elicitation's `requestedSchema` must have a depth and size limit
 
 **File:** `modules/mcp-client/src/confirmationLoop.ts` (`isFormQuestion`)
@@ -34,7 +25,7 @@
 **File:** `modules/mcp-client/src/fetch.ts` (`toSdkFetch`)
 **Severity:** low until the app calls the SDK's sign-in code outside a server connection
 **Kind:** API surface
-**Issue:** A connection sends every request through `toSdkFetch`, sign-in included, so each gets the scheme check and, once built, the size limit. SDK sign-in code called outside a connection, such as `auth()` from a sign-in button, `CrossAppAccessProvider` or the grant helpers, takes its own `fetch`, defaulting to the global one, so its requests get neither.
+**Issue:** A connection sends every request through `toSdkFetch`, sign-in included, so each gets the scheme check and the size limit. SDK sign-in code called outside a connection, such as `auth()` from a sign-in button, `CrossAppAccessProvider` or the grant helpers, takes its own `fetch`, defaulting to the global one, so its requests get neither.
 **Fix:** When the app first calls such code, export `toSdkFetch` from the index, and pass that code the app's network function wrapped by it.
 **Standalone:** no; no current design calls such code
 
@@ -46,6 +37,30 @@
 **Issue:** `wireMs` is all of a call's time outside the resolver, including the 250 ms pause before each round without questions and the time `onRound` takes. Read as the harness's `serverLatency` (Arranger's [`.dev/docs/mcp-platform-testing.md`](https://github.com/overture-stack/arranger/blob/main/.dev/docs/mcp-platform-testing.md)), it overstates the server's time on any call with confirmation rounds.
 **Fix:** Time each request leg separately and report their sum beside `wireMs`, or report the pauses and `onRound` time as their own fields so the harness can subtract them.
 **Standalone:** no; decide with the harness's metric definitions when Phase 4 resumes
+
+### A refused change-notification event can be resumed and refused again without end
+
+**File:** `modules/mcp-client/src/operations.ts` (`Operations.refused`), and the SDK's `StreamableHTTPClientTransport`
+**Severity:** low: each attempt is capped at `maxResponseBytes`, and a hostile server can already stream without end under the limit. Arranger's change-notification stream sends no event ids, so it can't trigger this
+**Kind:** resource use
+**Issue:** When an event on the `subscriptions/listen` stream passes `maxResponseBytes`, the client refuses it and the SDK reports the error to `onError`. If the stream's events carry ids, the SDK then resumes it with `Last-Event-ID`, restarting its attempt count each time (`dist/index.mjs:1636-1652` in SDK 2.4.0). A buggy server that replays the same oversized event makes the client download it again and again, at the server's own `retry:` interval or after a backoff of 1 to 30 s, with an `onError` report each time.
+**Fix:** After a refusal on the change-notification stream, close that stream and report it once, rather than leaving the SDK to resume it. Test with a stream that replays one oversized event.
+**Standalone:** yes
+
+### Error messages carry text from a server with no length limit
+
+**File:** `modules/mcp-client/src/outcomes.ts` (`classifyError`), `modules/mcp-client/src/outputValidation.ts` (`checkToolOutput`)
+**Severity:** medium: a server controls the length, up to `maxResponseBytes`, of text that reaches every consumer of host-core's events
+**Kind:** hardening
+**Issue:** Three SDK paths build an error message from a server's text, whole:
+
+- Ajv's `errorsText` lists every failed check of an invalid result (`dist/ajvProvider-BIwGVY6G.mjs:7983` in SDK 2.4.0). An `output_invalid` message reached 6.2 MiB for one invalid result.
+- An `SdkHttpError` puts the whole body of a response that isn't OK into its message (`dist/index.mjs:1776`).
+- `parseErrorResponse` adds `Raw body: <body>` when an OAuth error response doesn't parse (`dist/public-CvV4ZHkX.mjs:612-622`, called at `:1281` and `:1286`).
+
+The message reaches host-core's `tool_call_end` event whole, as the outcome (`modules/mcp-host-core/src/events.ts`), and a failed prompt's message is copied into the run's `detail` (`modules/mcp-host-core/src/run.ts`).
+**Fix:** Cap the outcome's `message` where `mcp-client` builds it, in `classifyError` and the output check, so every path is covered at once, noting the cut. Test each of the three sources with a message past the cap.
+**Standalone:** yes
 
 ---
 
@@ -95,6 +110,15 @@
 **Issue:** Every `denied` outcome gets "The user declined the call", whether `by` is `person`, `timeout`, `policy` or `policy_error`, so a call the policy denied without asking anyone tells the model a person refused it.
 **Fix:** Give `denied` a fixed wording for each `by`, such as "The call was not permitted" for a policy, so the model is told what happened and transcripts still compare.
 **Standalone:** yes
+
+### Results kept over a session have no memory budget
+
+**File:** `modules/mcp-host-core/src/events.ts` (`tool_call_end`), and whatever in the app keeps events or results
+**Severity:** must be settled before the CRE desktop app ships: `mcp-client`'s limit bounds one response, not how many are kept
+**Kind:** resource use
+**Issue:** Each `tool_call_end` event carries the call's whole outcome, result included, and a parsed Arranger-shaped result holds about 1.1 to 1.7 MB of heap per MiB of its JSON (measured under Electron 45.3.4). `maxResponseBytes` admits up to 256 MiB per result, and the main process shares a heap region of about 4 GB with its workers. A conversation that keeps several large results, in events, history or the app's own state, can fill that region, which aborts the whole app. Unmeasured: the app's own baseline heap, and how many conversations run at once.
+**Fix:** When host-core is wired into the app's main process, decide how long a full result is kept and where, such as keeping the model's capped text and dropping or writing out the full result. Measure the baseline heap, and add a scenario to the app's Electron check that keeps several large results in one conversation.
+**Standalone:** no; decide with wiring host-core into the app's main process (`.dev/roadmap.md`)
 
 ## apps/desktop
 

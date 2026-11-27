@@ -13,7 +13,14 @@ import {
 } from '@modelcontextprotocol/client';
 
 import { DEFAULT_MAX_ROUNDS, runConfirmationLoop } from './confirmationLoop.js';
-import { assertHttpScheme, toSdkFetch } from './fetch.js';
+import {
+	assertHttpScheme,
+	DEFAULT_MAX_RESPONSE_BYTES,
+	MAX_RESPONSE_BYTES_CEILING,
+	ResponseTooLargeError,
+	toSdkFetch,
+} from './fetch.js';
+import { type Operation, Operations } from './operations.js';
 import { type CallOutcome } from './outcomes.js';
 import { checkToolOutput, compileOutputValidators, type OutputValidators } from './outputValidation.js';
 import { hashSurface, type SurfaceSnapshot, toSurfaceSnapshot } from './surface.js';
@@ -52,12 +59,26 @@ export type McpClientOptions = {
 	 *
 	 * @remarks
 	 * An address that isn't `http:` or `https:` is refused with `UnsupportedSchemeError` before `fetch` is called. A
-	 * call ended by any `TypeError`, that refusal included, reports `kind: 'network'`. Through the SDK's `withOAuth`
-	 * middleware, which this client doesn't use, it would report `unauthorized`.
+	 * call ended by any `TypeError` but a refused response, that refusal included, reports `kind: 'network'`. Through
+	 * the SDK's `withOAuth` middleware, which this client doesn't use, it would report `unauthorized`.
 	 *
 	 * @defaultValue The global `fetch`
 	 */
 	fetch?: Fetch;
+	/**
+	 * The most bytes read of one response, or of one event of an event stream, from the server or from any address
+	 * it names, such as its OAuth metadata.
+	 *
+	 * @remarks
+	 * Past it, the read is refused with `ResponseTooLargeError`, the request is aborted, and the operation it belongs
+	 * to ends at once: a call reports `kind: 'response_too_large'`, and `connect` or
+	 * {@link McpClient.refreshSurface} throws the error. A whole number of bytes from 1 to
+	 * `MAX_RESPONSE_BYTES_CEILING` (256 MiB), or `connect` throws a `RangeError`. A larger response can't be received
+	 * at all: it needs a narrower request.
+	 *
+	 * @defaultValue `DEFAULT_MAX_RESPONSE_BYTES` (128 MiB)
+	 */
+	maxResponseBytes?: number;
 	/** Answers the server's questions. Without one, the client does not declare `elicitation`, so servers ask nothing. */
 	inputResolver?: InputResolver;
 	/**
@@ -187,9 +208,29 @@ const authOptions = (auth: McpClientOptions['auth']): StreamableHTTPClientTransp
 	return 'provider' in auth ? { authProvider: auth.provider } : { requestInit: { headers: auth.headers } };
 };
 
-const transportOptions = ({ auth, fetch }: McpClientOptions): StreamableHTTPClientTransportOptions => ({
+/**
+ * The response limit a client is given, or the default.
+ *
+ * @throws `RangeError` for anything but a whole number of bytes from 1 to {@link MAX_RESPONSE_BYTES_CEILING}.
+ */
+const responseLimitOf = ({ maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES }: McpClientOptions): number => {
+	if (
+		Number.isSafeInteger(maxResponseBytes) &&
+		maxResponseBytes >= 1 &&
+		maxResponseBytes <= MAX_RESPONSE_BYTES_CEILING
+	) {
+		return maxResponseBytes;
+	}
+	throw new RangeError(`maxResponseBytes must be a whole number of bytes from 1 to ${MAX_RESPONSE_BYTES_CEILING}`);
+};
+
+const transportOptions = (
+	{ auth, fetch }: McpClientOptions,
+	maxResponseBytes: number,
+	operations: Operations,
+): StreamableHTTPClientTransportOptions => ({
 	...authOptions(auth),
-	fetch: toSdkFetch(fetch ?? globalThis.fetch),
+	fetch: toSdkFetch(fetch ?? globalThis.fetch, { maxResponseBytes, onRefused: operations.refused }),
 });
 
 const listChangedHandlers = (onChange: (change: SurfaceChange) => void): ListChangedHandlers => {
@@ -209,12 +250,14 @@ const listChangedHandlers = (onChange: (change: SurfaceChange) => void): ListCha
  */
 export class McpClient {
 	readonly #client: Client;
+	readonly #operations: Operations;
 	readonly #options: McpClientOptions;
 	#surface: SurfaceRecord;
 	#validators: OutputValidators;
 
-	private constructor(client: Client, options: McpClientOptions, surface: SurfaceRecord) {
+	private constructor(client: Client, options: McpClientOptions, operations: Operations, surface: SurfaceRecord) {
 		this.#client = client;
+		this.#operations = operations;
 		this.#options = options;
 		this.#surface = surface;
 		this.#validators = compileOutputValidators(surface.snapshot.tools);
@@ -227,8 +270,9 @@ export class McpClient {
 	 * @param signal - Aborts connecting.
 	 * @returns A connected client.
 	 * @throws `UnsupportedSchemeError` when `url`'s scheme is not `http:` or `https:`, {@link InsecureTransportError}
-	 * when `auth` would be sent over plain HTTP (see {@link McpClientOptions.auth}), and whatever the SDK throws when
-	 * connecting or reading the surface fails.
+	 * when `auth` would be sent over plain HTTP (see {@link McpClientOptions.auth}), `RangeError` for a
+	 * `maxResponseBytes` out of range, `ResponseTooLargeError` when a response passes it, and whatever the SDK throws
+	 * when connecting or reading the surface fails.
 	 */
 	static async connect(options: McpClientOptions, signal?: AbortSignal): Promise<McpClient> {
 		const url = new URL(options.url);
@@ -238,6 +282,7 @@ export class McpClient {
 			hasCredential: Boolean(options.auth),
 			allowInsecureHttp: options.allowInsecureHttp,
 		});
+		const maxResponseBytes = responseLimitOf(options);
 
 		const clientOptions: ClientOptions = {
 			versionNegotiation: { mode: { pin: PROTOCOL_REVISION } },
@@ -259,12 +304,28 @@ export class McpClient {
 				}
 			};
 		}
-		const transport = new StreamableHTTPClientTransport(url, transportOptions(options));
+		const operations = new Operations();
+		const transport = new StreamableHTTPClientTransport(
+			url,
+			transportOptions(options, maxResponseBytes, operations),
+		);
 
 		const requestOptions = McpClient.#requestOptions(options, signal);
-		await client.connect(transport, requestOptions);
 		try {
-			return new McpClient(client, options, await McpClient.#readSurface(client, requestOptions));
+			await operations.whileConnecting(() => client.connect(transport, requestOptions));
+		} catch (error) {
+			if (error instanceof ResponseTooLargeError) {
+				await client.close();
+			}
+			throw error;
+		}
+		try {
+			return new McpClient(
+				client,
+				options,
+				operations,
+				await McpClient.#readSurface(client, operations, requestOptions),
+			);
 		} catch (error) {
 			await client.close();
 			throw error;
@@ -282,10 +343,25 @@ export class McpClient {
 	 * Reads the surface. `server/discover` is never cached, and the lists are read with `'refresh'`, so a redeploy
 	 * is always seen. The server's identity comes from this `discover`, since the SDK records it only at connect.
 	 *
-	 * @throws {@link ReconnectRequiredError} when the server advertises a list it did not at connect.
+	 * @throws {@link ReconnectRequiredError} when the server advertises a list it did not at connect, and
+	 * `ResponseTooLargeError` when a response passes the limit, which ends every read at once.
 	 */
-	static async #readSurface(client: Client, requestOptions: RequestOptions): Promise<SurfaceRecord> {
-		const discover = await client.discover(requestOptions);
+	static async #readSurface(
+		client: Client,
+		operations: Operations,
+		requestOptions: RequestOptions,
+	): Promise<SurfaceRecord> {
+		const reading = operations.start(requestOptions);
+		try {
+			return await McpClient.#readSurfaceWith(client, reading);
+		} catch (error) {
+			const stopReason = reading.stopReason();
+			throw stopReason instanceof ResponseTooLargeError ? stopReason : error;
+		}
+	}
+
+	static async #readSurfaceWith(client: Client, reading: Operation): Promise<SurfaceRecord> {
+		const discover = await reading.send((options) => client.discover(options));
 		const { capabilities } = discover;
 		const atConnect = client.getServerCapabilities();
 		const added = (['tools', 'prompts', 'resources'] as const).filter(
@@ -294,12 +370,13 @@ export class McpClient {
 		if (added.length > 0) {
 			throw new ReconnectRequiredError(added);
 		}
-		const listOptions = { ...requestOptions, cacheMode: 'refresh' as const };
+		const list = <T>(read: (options: RequestOptions & { cacheMode: 'refresh' }) => Promise<T>) =>
+			reading.send((options) => read({ ...options, cacheMode: 'refresh' }));
 		const [tools, resources, resourceTemplates, prompts] = await Promise.all([
-			capabilities.tools ? client.listTools(undefined, listOptions) : undefined,
-			capabilities.resources ? client.listResources(undefined, listOptions) : undefined,
-			capabilities.resources ? client.listResourceTemplates(undefined, listOptions) : undefined,
-			capabilities.prompts ? client.listPrompts(undefined, listOptions) : undefined,
+			capabilities.tools ? list((options) => client.listTools(undefined, options)) : undefined,
+			capabilities.resources ? list((options) => client.listResources(undefined, options)) : undefined,
+			capabilities.resources ? list((options) => client.listResourceTemplates(undefined, options)) : undefined,
+			capabilities.prompts ? list((options) => client.listPrompts(undefined, options)) : undefined,
 		]);
 		const snapshot = toSurfaceSnapshot({ discover, tools, resources, resourceTemplates, prompts });
 		const server = serverInfoOf(discover);
@@ -322,11 +399,16 @@ export class McpClient {
 	 *
 	 * @param signal - Aborts the re-read.
 	 * @returns The new snapshot, which also becomes {@link McpClient.surface}.
-	 * @throws {@link ReconnectRequiredError} when the server advertises a list it did not at connect, and whatever the
-	 * SDK throws when a read fails. Either way, {@link McpClient.surface} keeps the previous snapshot.
+	 * @throws {@link ReconnectRequiredError} when the server advertises a list it did not at connect,
+	 * `ResponseTooLargeError` when a response passes `maxResponseBytes`, and whatever the SDK throws when a read fails.
+	 * Either way, {@link McpClient.surface} keeps the previous snapshot.
 	 */
 	async refreshSurface(signal?: AbortSignal): Promise<SurfaceRecord> {
-		const surface = await McpClient.#readSurface(this.#client, McpClient.#requestOptions(this.#options, signal));
+		const surface = await McpClient.#readSurface(
+			this.#client,
+			this.#operations,
+			McpClient.#requestOptions(this.#options, signal),
+		);
 		this.#validators = compileOutputValidators(surface.snapshot.tools);
 		this.#surface = surface;
 		return surface;
@@ -396,18 +478,19 @@ export class McpClient {
 		params: Record<string, unknown>,
 		{ signal, onRound }: CallOptions,
 	): Promise<CallOutcome<T>> {
-		const requestOptions = {
+		const call = this.#operations.start({
 			...McpClient.#requestOptions(this.#options, signal),
 			allowInputRequired: true,
-		};
+		});
 		return runConfirmationLoop<T>({
 			callId,
 			params,
-			send: (legParams) => this.#client.request({ method, params: legParams }, requestOptions),
+			send: (legParams) => call.send((options) => this.#client.request({ method, params: legParams }, options)),
 			maxRounds: this.#options.maxRounds ?? DEFAULT_MAX_ROUNDS,
 			...(this.#options.inputResolver && { resolver: this.#options.inputResolver }),
-			...(signal && { signal }),
 			...(onRound && { onRound }),
+			...(signal && { signal }),
+			stopReason: call.stopReason,
 		});
 	}
 }

@@ -74,5 +74,9 @@ export type CallOptions = {
  * Called only with a string address. A network failure must reject with a `TypeError`, as the platform's `fetch`
  * does. Only a `TypeError` counts as a `network` failure, and during OAuth discovery the SDK reads any other failure
  * as no metadata. An abort may reject with whatever the signal gives.
+ *
+ * When `init.signal` aborts, it must stop the request, close its connection, and remove its listener from the signal.
+ * The client aborts a request whose response passes `maxResponseBytes`, and a connection left open would keep
+ * receiving the body.
  */
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;

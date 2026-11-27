@@ -1,7 +1,7 @@
 // An in-process MCP server for this module's tests, over loopback HTTP like a deployed server.
 // Its tools exist only to exercise the client.
 import { randomBytes } from 'node:crypto';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { type AddressInfo } from 'node:net';
 
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -58,8 +58,44 @@ export type TestServerOptions = {
 	wwwAuthenticate?: string;
 	/** Answers 500 to every request for this method, by its `Mcp-Method` header. */
 	failMethod?: string;
+	/**
+	 * Answers every request for this method, by its `Mcp-Method` header, with a body that grows until the client
+	 * closes the connection: as one JSON value, or as one event of an event stream.
+	 */
+	endless?: { method: string; as: 'json' | 'event-stream'; status?: number };
 	/** Open change-notification streams allowed; 0 refuses every one. */
 	maxSubscriptions?: number;
+};
+
+/** One endless answer, and whether the client closed its connection. */
+export type EndlessRecord = { method: string; closed: boolean };
+
+const ENDLESS_CHUNK = 'x'.repeat(16 * 1024);
+
+/** Stops an endless answer here if no client closes it, so a test that fails can't run the machine out of memory. */
+const ENDLESS_MAX_BYTES = 64 * 1024 * 1024;
+
+const answerEndlessly = (
+	res: ServerResponse,
+	{ as, status = 200 }: NonNullable<TestServerOptions['endless']>,
+	record: EndlessRecord,
+): void => {
+	res.writeHead(status, { 'content-type': as === 'json' ? 'application/json' : 'text/event-stream' });
+	res.write(as === 'json' ? '{"jsonrpc":"2.0","id":0,"result":{"padding":"' : 'event: message\ndata: {"padding":"');
+	let written = 0;
+	const timer = setInterval(() => {
+		if (written > ENDLESS_MAX_BYTES) {
+			clearInterval(timer);
+			res.end();
+			return;
+		}
+		written += ENDLESS_CHUNK.length;
+		res.write(ENDLESS_CHUNK);
+	}, 1);
+	res.on('close', () => {
+		clearInterval(timer);
+		record.closed = !res.writableFinished;
+	});
 };
 
 /** What the `slow` tool saw. */
@@ -76,6 +112,7 @@ export type RecordedRequest = { method: string | null; headers: Record<string, s
  */
 export const startTestServer = async (options: TestServerOptions = {}) => {
 	/** Each tool run that did its work, by tool name. */
+	const endless: EndlessRecord[] = [];
 	const executed: string[] = [];
 	const probes: ProbeRecord[] = [];
 	const requests: RecordedRequest[] = [];
@@ -269,6 +306,12 @@ export const startTestServer = async (options: TestServerOptions = {}) => {
 			res.writeHead(500).end();
 			return;
 		}
+		if (options.endless !== undefined && method === options.endless.method) {
+			const record: EndlessRecord = { method, closed: false };
+			endless.push(record);
+			answerEndlessly(res, options.endless, record);
+			return;
+		}
 		void serve(req, res);
 	});
 	await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
@@ -277,6 +320,7 @@ export const startTestServer = async (options: TestServerOptions = {}) => {
 
 	return {
 		url: `http://127.0.0.1:${port}/mcp`,
+		endless,
 		executed,
 		probes,
 		requests,

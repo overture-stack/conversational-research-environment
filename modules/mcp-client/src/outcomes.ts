@@ -7,6 +7,7 @@ import {
 	UnauthorizedError,
 } from '@modelcontextprotocol/client';
 
+import { ResponseTooLargeError } from './fetch.js';
 import { isRecord } from './json.js';
 
 /**
@@ -19,6 +20,8 @@ import { isRecord } from './json.js';
  * - `closed`: the connection closed while the leg was in flight.
  * - `network`: `fetch` failed.
  * - `invalid_result`: the reply failed the SDK's wire codec, so whether the tool ran is unknown.
+ * - `response_too_large`: a response, or one event of an event stream, passed `maxResponseBytes`, so the client
+ *   refused it and closed its connection. The server answered, so the call most likely ran.
  * - `not_connected`: the client was not connected.
  * - `unknown`: anything else, including an unexpected error inside this client.
  */
@@ -29,6 +32,7 @@ export type TransportErrorKind =
 	| 'closed'
 	| 'network'
 	| 'invalid_result'
+	| 'response_too_large'
 	| 'not_connected'
 	| 'unknown';
 
@@ -113,6 +117,11 @@ export type ClassifyContext = {
 	aborted: boolean;
 	/** Whether the failed leg echoed a `requestState`. */
 	carriedRequestState: boolean;
+	/**
+	 * Why this client ended the leg itself, such as a refused response, which the SDK then reports like a timeout.
+	 * `undefined` unless the client did.
+	 */
+	stopReason?: unknown;
 	/** How long the last round waited for answers. */
 	waitedMs: number;
 };
@@ -143,9 +152,17 @@ const transportKind = (error: SdkError): TransportErrorKind => {
  *
  * @param error - What the SDK threw.
  * @param context - The state of the call when it threw.
- * @returns `cancelled` whenever the caller aborted; otherwise the outcome the error indicates.
+ * @returns `response_too_large` whenever a response was refused; otherwise `cancelled` whenever the caller aborted;
+ * otherwise the outcome the error indicates.
  */
 export const classifyError = (error: unknown, context: ClassifyContext): OutcomeFields<never> => {
+	const refusal = [context.stopReason, error].find(
+		(cause): cause is ResponseTooLargeError => cause instanceof ResponseTooLargeError,
+	);
+	if (refusal) {
+		return { outcome: 'transport_error', kind: 'response_too_large', message: refusal.message };
+	}
+
 	if (context.aborted) {
 		return { outcome: 'cancelled' };
 	}

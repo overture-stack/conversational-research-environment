@@ -3,6 +3,7 @@ import { suite, test } from 'node:test';
 
 import { ProtocolError, SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError } from '@modelcontextprotocol/client';
 
+import { ResponseTooLargeError } from './fetch.js';
 import { classifyError, type ClassifyContext } from './outcomes.js';
 
 const firstLeg: ClassifyContext = { aborted: false, carriedRequestState: false, waitedMs: 0 };
@@ -81,6 +82,37 @@ suite('classifyError', () => {
 
 		assert.equal(outcome.outcome, 'transport_error');
 		assert.equal(outcome.kind, 'network');
+	});
+
+	test('reports a leg this client ended for a refused response as too large, whatever the SDK threw', () => {
+		const refusal = new ResponseTooLargeError(1_024);
+		const error = new SdkError(SdkErrorCode.RequestTimeout, String(refusal));
+
+		assert.deepEqual(classifyError(error, { ...firstLeg, stopReason: refusal }), {
+			outcome: 'transport_error',
+			kind: 'response_too_large',
+			message: refusal.message,
+		});
+	});
+
+	test('reports a refused response thrown as itself as too large, not as a network failure', () => {
+		const refusal = new ResponseTooLargeError(1_024);
+
+		assert.deepEqual(classifyError(refusal, firstLeg), {
+			outcome: 'transport_error',
+			kind: 'response_too_large',
+			message: refusal.message,
+		});
+	});
+
+	test('reports a refused response as too large even when the caller has also aborted', () => {
+		const refusal = new ResponseTooLargeError(1_024);
+		const error = new SdkError(SdkErrorCode.RequestTimeout, String(refusal));
+
+		assert.equal(
+			(classifyError(error, { ...firstLeg, aborted: true, stopReason: refusal }) as { kind: string }).kind,
+			'response_too_large',
+		);
 	});
 
 	test('reports a reply that fails the wire codec as an invalid result', () => {

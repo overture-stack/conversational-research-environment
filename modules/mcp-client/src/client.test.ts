@@ -255,6 +255,47 @@ suite('McpClient against an in-process server', () => {
 			assert.equal(outcome.outcome, 'result');
 			assert.equal(outcome.result.isError, true);
 		});
+
+		test('ends a check past its time limit as output_invalid, and the next call still runs', async () => {
+			const limited = await connect(server, { outputValidationTimeoutMs: 200 });
+			try {
+				const started = performance.now();
+				const outcome = await limited.callTool('call-14', 'backtracking_output');
+				const ms = performance.now() - started;
+				const next = await limited.callTool('call-15', 'bad_output');
+
+				assert.equal(outcome.outcome, 'output_invalid');
+				assert.match(outcome.message, /outputValidationTimeoutMs \(200 ms\)/);
+				assert.ok(ms < 1_500, `${Math.round(ms)} ms`);
+				assert.equal(next.outcome, 'output_invalid');
+				assert.match(next.message, /output schema/);
+			} finally {
+				await limited.close();
+			}
+		});
+
+		test('reports a caller’s abort during the check as cancelled', async () => {
+			const aborting = new AbortController();
+			const call = client.callTool('call-16', 'backtracking_output', {}, { signal: aborting.signal });
+			setTimeout(() => aborting.abort(), 100);
+
+			assert.equal((await call).outcome, 'cancelled');
+		});
+	});
+
+	suite('validation options', () => {
+		test('refuses a time limit or heap that is not a whole number in range', async () => {
+			const refused: Partial<McpClientOptions>[] = [
+				{ outputValidationTimeoutMs: 0 },
+				{ outputValidationTimeoutMs: 1.5 },
+				{ outputValidationMaxHeapMb: 0 },
+				{ outputValidationMaxHeapMb: 1_025 },
+			];
+
+			for (const options of refused) {
+				await assert.rejects(connect(server, options), RangeError, JSON.stringify(options));
+			}
+		});
 	});
 
 	suite('other outcomes', () => {

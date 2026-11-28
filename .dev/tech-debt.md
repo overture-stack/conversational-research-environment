@@ -2,15 +2,6 @@
 
 ## modules/mcp-client
 
-### Output validation must bound its running time for a server's schema
-
-**File:** `modules/mcp-client/src/outputValidation.ts`
-**Severity:** blocks publishing `mcp-client` (MCP host plan §4.1), and must be fixed before the CRE desktop app ships, since users can add their own servers (plan §2.4)
-**Kind:** hardening
-**Issue:** A tool's `outputSchema` comes from the server, and validating `structuredContent` against it must finish within a bounded time whatever the schema says. The size and depth limits bound compiling, not validating.
-**Fix:** Run validation under a time limit, for example in a worker, or configure Ajv's regular expressions with a linear-time engine. Report a validation that does not finish as `output_invalid`. Test that it ends within the limit.
-**Standalone:** yes
-
 ### An elicitation's `requestedSchema` must have a depth and size limit
 
 **File:** `modules/mcp-client/src/confirmationLoop.ts` (`isFormQuestion`)
@@ -61,6 +52,15 @@
 The message reaches host-core's `tool_call_end` event whole, as the outcome (`modules/mcp-host-core/src/events.ts`), and a failed prompt's message is copied into the run's `detail` (`modules/mcp-host-core/src/run.ts`).
 **Fix:** Cap the outcome's `message` where `mcp-client` builds it, in `classifyError` and the output check, so every path is covered at once, noting the cut. Test each of the three sources with a message past the cap.
 **Standalone:** yes
+
+### Under Electron, a validation worker out of heap can abort the whole app
+
+**File:** `modules/mcp-client/src/validationWorker.ts`, and the app's main process
+**Severity:** must be settled before the CRE desktop app ships: under Electron the worker doesn't fully isolate memory
+**Kind:** hardening
+**Issue:** Under Electron 45.3.4, a worker whose heap is just under what a large result needs can abort the whole process (`FATAL ERROR: Reached heap limit`) instead of ending alone, as it does under Node. With 64 MiB of long-value JSON, heaps of 130 and 135 MB aborted the process in 6 of 6 runs, while 110, 120 and 140 MB ended only the worker. A hostile schema ended only the worker at every heap tried. The worker refuses a result that wouldn't fit its heap with twice the room it needs, but a shape costlier than any measured could still land in that band.
+**Fix:** Check results in a separate OS process: `mcp-client` takes a validator from its host, and the app supplies one in Electron's `utilityProcess`, where running out of memory can't take down the main process. `mcp-client` can't do this itself without depending on Electron. Rerun `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs` at each Electron upgrade.
+**Standalone:** no; decide with wiring host-core into the app's main process (`.dev/roadmap.md`)
 
 ---
 

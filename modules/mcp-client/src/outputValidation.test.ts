@@ -5,9 +5,10 @@ import { type Tool } from '@modelcontextprotocol/client';
 
 import {
 	checkToolOutput,
-	compileOutputValidators,
 	MAX_OUTPUT_SCHEMA_BYTES,
 	MAX_OUTPUT_SCHEMA_DEPTH,
+	type OutputCheck,
+	screenOutputSchemas,
 } from './outputValidation.js';
 
 const COUNT_SCHEMA = { type: 'object', properties: { count: { type: 'number' } }, required: ['count'] };
@@ -22,71 +23,101 @@ const result = (structuredContent?: unknown, isError?: boolean) => ({
 });
 
 /** A schema nested `levels` objects deep. */
-const nested = (levels: number) => {
-	let schema: Record<string, unknown> = { type: 'string' };
-	for (let level = 0; level < levels; level += 1) {
-		schema = { type: 'object', properties: { next: schema } };
-	}
-	return schema;
+const nested = (levels: number): Record<string, unknown> =>
+	Array.from({ length: levels }).reduce<Record<string, unknown>>(
+		(schema) => ({ type: 'object', properties: { next: schema } }),
+		{ type: 'string' },
+	);
+
+/** A check that records what it was asked, and answers `answer`. */
+const recordingCheck = (answer: OutputCheck = { verdict: 'valid' }) => {
+	const asked: { tool: string; structuredContent: unknown }[] = [];
+	return {
+		asked,
+		check: async (toolName: string, structuredContent: unknown): Promise<OutputCheck> => {
+			asked.push({ tool: toolName, structuredContent });
+			return answer;
+		},
+	};
 };
 
-suite('output validation', () => {
-	test('passes conforming structured content and reports content that does not conform', () => {
-		const validators = compileOutputValidators([tool('count', COUNT_SCHEMA)]);
+suite('screenOutputSchemas', () => {
+	test('keeps a schema within the limits for the worker', () => {
+		const schemas = screenOutputSchemas([tool('count', COUNT_SCHEMA), tool('plain')]);
 
-		assert.equal(checkToolOutput(validators, 'count', result({ count: 1 })), undefined);
-		assert.match(checkToolOutput(validators, 'count', result({ count: 'one' })) ?? '', /does not match/);
+		assert.deepEqual([...schemas], [['count', { schema: COUNT_SCHEMA }]]);
 	});
 
-	test('requires structured content from a tool that declares an output schema, unless it reports an error', () => {
-		const validators = compileOutputValidators([tool('count', COUNT_SCHEMA)]);
+	test('refuses a schema nested past the depth limit', () => {
+		const screened = screenOutputSchemas([tool('deep', nested(MAX_OUTPUT_SCHEMA_DEPTH))]).get('deep');
 
-		assert.match(checkToolOutput(validators, 'count', result()) ?? '', /did not return structured content/);
-		assert.equal(checkToolOutput(validators, 'count', result(undefined, true)), undefined);
+		assert.match(screened && 'refused' in screened ? screened.refused : '', /nests deeper than 32 levels/);
 	});
 
-	test('checks nothing for a tool without an output schema, or one missing from the snapshot', () => {
-		const validators = compileOutputValidators([tool('plain')]);
-
-		assert.equal(validators.size, 0);
-		assert.equal(checkToolOutput(validators, 'plain', result({ anything: true })), undefined);
-		assert.equal(checkToolOutput(validators, 'unknown', result({ anything: true })), undefined);
-	});
-
-	test('fails every result of a tool whose output schema does not compile', () => {
-		const validators = compileOutputValidators([
-			tool('broken', { type: 'object', properties: { a: { type: 'nonsense' } } }),
-		]);
-
-		assert.match(checkToolOutput(validators, 'broken', result({ a: 1 })) ?? '', /invalid outputSchema/);
-	});
-
-	test('does not compile an output schema nested past the depth limit', () => {
-		const validators = compileOutputValidators([tool('deep', nested(MAX_OUTPUT_SCHEMA_DEPTH))]);
-
-		assert.match(checkToolOutput(validators, 'deep', result({})) ?? '', /nests deeper than/);
-	});
-
-	test('does not compile an output schema past the size limit', () => {
+	test('refuses a schema past the size limit', () => {
 		const large = { type: 'object', description: 'x'.repeat(MAX_OUTPUT_SCHEMA_BYTES) };
-		const validators = compileOutputValidators([tool('large', large)]);
 
-		assert.match(checkToolOutput(validators, 'large', result({})) ?? '', /larger than/);
+		const screened = screenOutputSchemas([tool('large', large)]).get('large');
+
+		assert.match(screened && 'refused' in screened ? screened.refused : '', /larger than 65536 bytes/);
 	});
 
-	test('keeps each snapshot’s schemas apart, even when two share an $id', () => {
-		const first = compileOutputValidators([tool('count', { ...COUNT_SCHEMA, $id: 'https://example.test/count' })]);
-		const second = compileOutputValidators([
-			tool('count', {
-				$id: 'https://example.test/count',
-				type: 'object',
-				properties: { count: { type: 'string' } },
-				required: ['count'],
-			}),
-		]);
+	test('refuses an asynchronous schema, at the root or nested', () => {
+		const root = { $async: true, type: 'object' };
+		const inside = { type: 'object', properties: { count: { $async: true, type: 'number' } } };
 
-		assert.equal(checkToolOutput(first, 'count', result({ count: 1 })), undefined);
-		assert.equal(checkToolOutput(second, 'count', result({ count: 'one' })), undefined);
-		assert.match(checkToolOutput(second, 'count', result({ count: 1 })) ?? '', /does not match/);
+		const schemas = screenOutputSchemas([tool('root', root), tool('inside', inside)]);
+
+		for (const name of ['root', 'inside']) {
+			const screened = schemas.get(name);
+			assert.match(screened && 'refused' in screened ? screened.refused : '', /\$async/, name);
+		}
+	});
+});
+
+suite('checkToolOutput', () => {
+	test('asks the check about the structured content of a tool with a schema', async () => {
+		const schemas = screenOutputSchemas([tool('count', COUNT_SCHEMA)]);
+		const { asked, check } = recordingCheck({ verdict: 'invalid', message: 'count must be number' });
+
+		const verdict = await checkToolOutput({ check, name: 'count', result: result({ count: 'one' }), schemas });
+
+		assert.deepEqual(verdict, { verdict: 'invalid', message: 'count must be number' });
+		assert.deepEqual(asked, [{ tool: 'count', structuredContent: { count: 'one' } }]);
+	});
+
+	test('requires structured content from a tool that declares an output schema, unless it reports an error', async () => {
+		const schemas = screenOutputSchemas([tool('count', COUNT_SCHEMA)]);
+		const { asked, check } = recordingCheck();
+
+		const missing = await checkToolOutput({ check, name: 'count', result: result(), schemas });
+		const failed = await checkToolOutput({ check, name: 'count', result: result(undefined, true), schemas });
+
+		assert.equal(missing.verdict, 'invalid');
+		assert.match('message' in missing ? missing.message : '', /did not return structured content/);
+		assert.deepEqual(failed, { verdict: 'valid' });
+		assert.equal(asked.length, 0);
+	});
+
+	test('passes a tool without an output schema, or one missing from the snapshot, without asking', async () => {
+		const schemas = screenOutputSchemas([tool('plain')]);
+		const { asked, check } = recordingCheck({ verdict: 'invalid', message: 'never asked' });
+
+		for (const name of ['plain', 'unknown']) {
+			assert.deepEqual(await checkToolOutput({ check, name, result: result({ anything: true }), schemas }), {
+				verdict: 'valid',
+			});
+		}
+		assert.equal(asked.length, 0);
+	});
+
+	test('fails every result of a tool whose schema was refused, without asking', async () => {
+		const schemas = screenOutputSchemas([tool('root', { $async: true, type: 'object' })]);
+		const { asked, check } = recordingCheck();
+
+		const verdict = await checkToolOutput({ check, name: 'root', result: result({}), schemas });
+
+		assert.equal(verdict.verdict, 'invalid');
+		assert.equal(asked.length, 0);
 	});
 });

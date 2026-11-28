@@ -6,6 +6,9 @@ node_modules/
 dist/
 out/
 release/
+# mcp-client's output validation worker, built into a script and the module that embeds it
+modules/mcp-client/generated/
+modules/mcp-client/src/generated/
 *.tsbuildinfo
 *.tgz
 

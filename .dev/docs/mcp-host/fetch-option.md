@@ -300,6 +300,13 @@ The scenarios are written once, as a function that takes a `fetch`:
 - a 204 and a 304, to see whether `net.fetch` gives them a `null` body;
 - a body cancelled mid-stream, which the server must see as the connection closing.
 
+The same script covers `mcp-client`'s validation worker, whose memory behaves differently under Electron than under Node:
+
+- the largest Arranger-shaped result the default `maxResponseBytes` allows validates within the default heap and time limit;
+- the worker runs in the packaged, signed app under hardened runtime;
+- with the main process at its expected peak, a hostile schema that runs the worker out of heap ends only the worker;
+- `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs` records any heap at which a large result aborts the whole process, which the worker's margin must keep results clear of.
+
 They run at three levels:
 
 1. **Module tests** run them against Node's `fetch`, which confirms they match Node's real behaviour.

@@ -32,6 +32,12 @@ const OUTPUT_SCHEMA = {
 	required: ['count'],
 } as const;
 
+/** A pattern that backtracks for seconds on a long run of `a` that doesn't match. */
+const BACKTRACKING_SCHEMA = {
+	type: 'object',
+	properties: { text: { type: 'string', pattern: '^(a+)+$' } },
+} as const;
+
 /** Declares an output schema but checks nothing, so a tool can send output that fails it. */
 const unchecked: jsonSchemaValidator = {
 	getValidator: (() => (input: unknown) => ({
@@ -214,6 +220,15 @@ export const startTestServer = async (options: TestServerOptions = {}) => {
 				outputSchema: fromJsonSchema(OUTPUT_SCHEMA, unchecked),
 			},
 			async () => ({ content: [], structuredContent: { count: 'not a number' } }),
+		);
+
+		server.registerTool(
+			'backtracking_output',
+			{
+				description: 'Returns output that its schema’s pattern takes seconds to reject.',
+				outputSchema: fromJsonSchema(BACKTRACKING_SCHEMA, unchecked),
+			},
+			async () => ({ content: [], structuredContent: { text: `${'a'.repeat(30)}!` } }),
 		);
 
 		server.registerTool(

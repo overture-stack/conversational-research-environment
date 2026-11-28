@@ -32,6 +32,7 @@ export type {
 	TransportErrorOutcome,
 } from './outcomes.js';
 export { MAX_OUTPUT_SCHEMA_BYTES, MAX_OUTPUT_SCHEMA_DEPTH } from './outputValidation.js';
+export { DEFAULT_OUTPUT_VALIDATION_TIMEOUT_MS, MAX_OUTPUT_VALIDATION_HEAP_MB } from './validationWorker.js';
 export {
 	canonicalizeSurface,
 	hashSurface,

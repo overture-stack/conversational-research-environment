@@ -28,8 +28,12 @@
 	],
 	"scripts": {
 		"build": "wireit",
+		"build:worker": "wireit",
 		"clear:dist": "rm -rf dist",
 		"lint": "eslint .",
+		"prelint": "npm run build:worker",
+		"pretest": "npm run build:worker",
+		"pretypecheck": "npm run build:worker",
 		"test": "tsx --test",
 		"test:watch": "npm test -- --watch",
 		"typecheck": "tsc --noEmit",
@@ -58,6 +62,9 @@
 	"wireit": {
 		"build": {
 			"command": "tsup",
+			"dependencies": [
+				"build:worker"
+			],
 			"files": [
 				"src/**/*.ts",
 				"!src/**/*.test.ts",
@@ -65,6 +72,19 @@
 			],
 			"output": [
 				"dist/**"
+			]
+		},
+		"build:worker": {
+			"command": "node scripts/buildValidationWorker.js",
+			"files": [
+				"../../package-lock.json",
+				"scripts/buildValidationWorker.js",
+				"src/outputValidationWorker.ts",
+				"src/validationProtocol.ts"
+			],
+			"output": [
+				"generated/**",
+				"src/generated/**"
 			]
 		}
 	}

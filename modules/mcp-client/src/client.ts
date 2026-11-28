@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
 	type AuthProvider,
 	type CallToolResult,
@@ -22,9 +24,16 @@ import {
 } from './fetch.js';
 import { type Operation, Operations } from './operations.js';
 import { type CallOutcome } from './outcomes.js';
-import { checkToolOutput, compileOutputValidators, type OutputValidators } from './outputValidation.js';
+import { checkToolOutput, type OutputSchemas, screenOutputSchemas } from './outputValidation.js';
 import { hashSurface, type SurfaceSnapshot, toSurfaceSnapshot } from './surface.js';
 import { type CallOptions, type Fetch, type InputResolver } from './types.js';
+import { type NamedSchema } from './validationProtocol.js';
+import {
+	DEFAULT_OUTPUT_VALIDATION_TIMEOUT_MS,
+	MAX_OUTPUT_VALIDATION_HEAP_MB,
+	outputValidationHeapMbFor,
+	sharedValidationWorker,
+} from './validationWorker.js';
 
 /** The only protocol revision this client speaks. */
 export const PROTOCOL_REVISION = '2026-07-28';
@@ -107,6 +116,28 @@ export type McpClientOptions = {
 	 * @defaultValue {@link DEFAULT_MAX_ROUNDS}
 	 */
 	maxRounds?: number;
+	/**
+	 * How long checking one result against its tool's `outputSchema` may take, in ms. Past it the result is
+	 * `output_invalid`. A whole number from 1, or `connect` throws a `RangeError`.
+	 *
+	 * @remarks
+	 * Checks run one at a time in a worker shared by every client in the process, and each is timed from when the
+	 * worker takes it, so a slow check from one server never uses up another's time.
+	 *
+	 * @defaultValue `DEFAULT_OUTPUT_VALIDATION_TIMEOUT_MS`
+	 */
+	outputValidationTimeoutMs?: number;
+	/**
+	 * The heap, in MB, the validation worker needs to check this client's results. A result that runs it out of memory
+	 * is `output_invalid`. A whole number from 1 to `MAX_OUTPUT_VALIDATION_HEAP_MB` (1024), or `connect` throws a
+	 * `RangeError`.
+	 *
+	 * @remarks
+	 * One worker serves every client in the process, and runs with the largest heap any of them needs.
+	 *
+	 * @defaultValue Enough for the largest result `maxResponseBytes` allows
+	 */
+	outputValidationMaxHeapMb?: number;
 };
 
 /** A surface snapshot and its hash, with the server's identity kept beside them, out of the hash. */
@@ -224,6 +255,40 @@ const responseLimitOf = ({ maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES }: McpC
 	throw new RangeError(`maxResponseBytes must be a whole number of bytes from 1 to ${MAX_RESPONSE_BYTES_CEILING}`);
 };
 
+/** How a client's results are checked against their output schemas. */
+type ValidationSettings = { heapMb: number; timeoutMs: number };
+
+const isWholeNumberWithin = (value: number, max: number): boolean =>
+	Number.isSafeInteger(value) && value >= 1 && value <= max;
+
+/**
+ * The validation limits a client is given, or the defaults.
+ *
+ * @throws `RangeError` for a time limit or heap that is not a whole number in range.
+ */
+const validationSettingsOf = (
+	{
+		outputValidationMaxHeapMb: heapMb,
+		outputValidationTimeoutMs: timeoutMs = DEFAULT_OUTPUT_VALIDATION_TIMEOUT_MS,
+	}: McpClientOptions,
+	maxResponseBytes: number,
+): ValidationSettings => {
+	if (!isWholeNumberWithin(timeoutMs, Number.MAX_SAFE_INTEGER)) {
+		throw new RangeError('outputValidationTimeoutMs must be a whole number of milliseconds from 1');
+	}
+	const heap = heapMb ?? outputValidationHeapMbFor(maxResponseBytes);
+	if (!isWholeNumberWithin(heap, MAX_OUTPUT_VALIDATION_HEAP_MB)) {
+		throw new RangeError(
+			`outputValidationMaxHeapMb must be a whole number of MB from 1 to ${MAX_OUTPUT_VALIDATION_HEAP_MB}`,
+		);
+	}
+	return { heapMb: heap, timeoutMs };
+};
+
+/** The schemas the validation worker compiles: those that passed screening. */
+const workerSchemas = (schemas: OutputSchemas): NamedSchema[] =>
+	[...schemas].flatMap(([tool, screened]) => ('schema' in screened ? [[tool, screened.schema] as NamedSchema] : []));
+
 const transportOptions = (
 	{ auth, fetch }: McpClientOptions,
 	maxResponseBytes: number,
@@ -252,15 +317,33 @@ export class McpClient {
 	readonly #client: Client;
 	readonly #operations: Operations;
 	readonly #options: McpClientOptions;
+	readonly #validation: ValidationSettings & { clientKey: string };
+	#schemas: OutputSchemas = new Map();
 	#surface: SurfaceRecord;
-	#validators: OutputValidators;
 
-	private constructor(client: Client, options: McpClientOptions, operations: Operations, surface: SurfaceRecord) {
+	private constructor(
+		client: Client,
+		options: McpClientOptions,
+		operations: Operations,
+		validation: ValidationSettings,
+		surface: SurfaceRecord,
+	) {
 		this.#client = client;
 		this.#operations = operations;
 		this.#options = options;
+		this.#validation = { ...validation, clientKey: randomUUID() };
 		this.#surface = surface;
-		this.#validators = compileOutputValidators(surface.snapshot.tools);
+		this.#useSchemasOf(surface);
+	}
+
+	/** Screens a snapshot's output schemas, and gives those that passed to the validation worker. */
+	#useSchemasOf(surface: SurfaceRecord): void {
+		this.#schemas = screenOutputSchemas(surface.snapshot.tools);
+		sharedValidationWorker().register(
+			this.#validation.clientKey,
+			workerSchemas(this.#schemas),
+			this.#validation.heapMb,
+		);
 	}
 
 	/**
@@ -271,8 +354,9 @@ export class McpClient {
 	 * @returns A connected client.
 	 * @throws `UnsupportedSchemeError` when `url`'s scheme is not `http:` or `https:`, {@link InsecureTransportError}
 	 * when `auth` would be sent over plain HTTP (see {@link McpClientOptions.auth}), `RangeError` for a
-	 * `maxResponseBytes` out of range, `ResponseTooLargeError` when a response passes it, and whatever the SDK throws
-	 * when connecting or reading the surface fails.
+	 * `maxResponseBytes`, `outputValidationTimeoutMs` or `outputValidationMaxHeapMb` out of range,
+	 * `ResponseTooLargeError` when a response passes `maxResponseBytes`, and whatever the SDK throws when connecting or
+	 * reading the surface fails.
 	 */
 	static async connect(options: McpClientOptions, signal?: AbortSignal): Promise<McpClient> {
 		const url = new URL(options.url);
@@ -283,6 +367,7 @@ export class McpClient {
 			allowInsecureHttp: options.allowInsecureHttp,
 		});
 		const maxResponseBytes = responseLimitOf(options);
+		const validation = validationSettingsOf(options, maxResponseBytes);
 
 		const clientOptions: ClientOptions = {
 			versionNegotiation: { mode: { pin: PROTOCOL_REVISION } },
@@ -324,6 +409,7 @@ export class McpClient {
 				client,
 				options,
 				operations,
+				validation,
 				await McpClient.#readSurface(client, operations, requestOptions),
 			);
 		} catch (error) {
@@ -409,7 +495,7 @@ export class McpClient {
 			this.#operations,
 			McpClient.#requestOptions(this.#options, signal),
 		);
-		this.#validators = compileOutputValidators(surface.snapshot.tools);
+		this.#useSchemasOf(surface);
 		this.#surface = surface;
 		return surface;
 	}
@@ -421,7 +507,8 @@ export class McpClient {
 	 * @param name - The tool's name.
 	 * @param args - The tool's arguments.
 	 * @param options - Cancellation, and an observer for each round.
-	 * @returns How the call ended. A result is checked against the tool's `outputSchema` in the latest snapshot.
+	 * @returns How the call ended. A result is checked against the tool's `outputSchema` in the latest snapshot, in
+	 * the shared validation worker.
 	 */
 	async callTool(
 		callId: string,
@@ -433,8 +520,36 @@ export class McpClient {
 		if (outcome.outcome !== 'result') {
 			return outcome;
 		}
-		const invalid = checkToolOutput(this.#validators, name, outcome.result);
-		return invalid ? { ...outcome, outcome: 'output_invalid', message: invalid } : outcome;
+		const { clientKey, timeoutMs } = this.#validation;
+		const checked = await checkToolOutput({
+			check: (tool, structuredContent) =>
+				sharedValidationWorker().check({
+					clientKey,
+					structuredContent,
+					timeoutMs,
+					tool,
+					...(options.signal && { signal: options.signal }),
+				}),
+			name,
+			result: outcome.result,
+			schemas: this.#schemas,
+		});
+		const timing = { rounds: outcome.rounds, waitingMs: outcome.waitingMs, wireMs: outcome.wireMs };
+		switch (checked.verdict) {
+			case 'valid':
+				return outcome;
+			case 'invalid':
+				return { ...outcome, outcome: 'output_invalid', message: checked.message };
+			case 'cancelled':
+				return { outcome: 'cancelled', ...timing };
+			case 'closed':
+				return {
+					outcome: 'transport_error',
+					kind: 'closed',
+					message: 'The client closed while the result was being checked',
+					...timing,
+				};
+		}
 	}
 
 	/**
@@ -467,8 +582,11 @@ export class McpClient {
 		return this.#call<ReadResourceResult>(callId, 'resources/read', { uri }, options);
 	}
 
-	/** Closes the connection, including any change-notification stream. */
+	/**
+	 * Closes the connection, including any change-notification stream, and ends any check of this client's results.
+	 */
 	close(): Promise<void> {
+		sharedValidationWorker().drop(this.#validation.clientKey);
 		return this.#client.close();
 	}
 

@@ -17,8 +17,13 @@ flowchart LR
         wrap["toSdkFetch<br/>fetch.ts"]
         loop["runConfirmationLoop<br/>confirmationLoop.ts"]
         classify["classifyError<br/>outcomes.ts"]
-        validate["compileOutputValidators<br/>checkToolOutput<br/>outputValidation.ts"]
+        validate["screenOutputSchemas<br/>checkToolOutput<br/>outputValidation.ts"]
+        shared["ValidationWorker<br/>validationWorker.ts"]
         surface["toSurfaceSnapshot<br/>hashSurface<br/>surface.ts"]
+    end
+
+    subgraph thread["worker thread, one per process"]
+        checker["outputValidationWorker.ts"]
     end
 
     subgraph sdk["@modelcontextprotocol/client"]
@@ -36,23 +41,28 @@ flowchart LR
     client -->|"discover, list*"| sdkClient
     client -->|"each snapshot"| surface
     client -->|"each snapshot,<br/>each result"| validate
-    validate --> ajv
+    validate -->|"screened schemas,<br/>each result as JSON"| shared
+    shared -->|"one check at a time"| checker
+    checker --> ajv
     sdkClient --> transport
     client -->|"wraps the host's fetch"| wrap
     transport -->|"every request"| wrap
     wrap -->|"Streamable HTTP,<br/>revision 2026-07-28,<br/>http and https only"| server
 ```
 
-| File                  | Owns                                                                                                                                                                              |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `client.ts`           | `McpClient`: SDK client options, the scheme and credential checks, reading the surface, and the four request methods.                                                             |
-| `confirmationLoop.ts` | `runConfirmationLoop`: sending each leg, `input_required` rounds, questions to the resolver, timing. Knows nothing of the SDK client.                                             |
-| `fetch.ts`            | `toSdkFetch`, which hands the host's `Fetch` to the SDK as a string-only call after `assertHttpScheme` refuses any other scheme, and bounds every response by `maxResponseBytes`. |
-| `operations.ts`       | `Operations`, which records the operation each request belongs to, by its correlation id, so a refused response ends that operation alone.                                        |
-| `outcomes.ts`         | The `CallOutcome` types, and `classifyError`, which maps whatever a leg threw to one outcome.                                                                                     |
-| `outputValidation.ts` | Compiling each snapshot's `outputSchema`s on a fresh Ajv instance, and checking a tool's final result against them.                                                               |
-| `surface.ts`          | Building the snapshot from named fields, canonical JSON, and the SHA-256 hash.                                                                                                    |
-| `types.ts`            | `InputResolver`, `InputQuestion`, `RoundInfo`, `CallOptions`, `Fetch`, and the SDK types re-exported for hosts.                                                                   |
+| File                        | Owns                                                                                                                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client.ts`                 | `McpClient`: SDK client options, the scheme and credential checks, reading the surface, and the four request methods.                                                             |
+| `confirmationLoop.ts`       | `runConfirmationLoop`: sending each leg, `input_required` rounds, questions to the resolver, timing. Knows nothing of the SDK client.                                             |
+| `fetch.ts`                  | `toSdkFetch`, which hands the host's `Fetch` to the SDK as a string-only call after `assertHttpScheme` refuses any other scheme, and bounds every response by `maxResponseBytes`. |
+| `operations.ts`             | `Operations`, which records the operation each request belongs to, by its correlation id, so a refused response ends that operation alone.                                        |
+| `outcomes.ts`               | The `CallOutcome` types, and `classifyError`, which maps whatever a leg threw to one outcome.                                                                                     |
+| `outputValidation.ts`       | Screening each snapshot's `outputSchema`s for size, depth and `$async`, and deciding whether a tool's final result needs checking.                                                |
+| `validationWorker.ts`       | `ValidationWorker`: the process's one worker thread, its queue, its time and heap limits, and every client's schemas.                                                             |
+| `outputValidationWorker.ts` | What runs inside the worker: one Ajv instance per client, compiling on first use and checking each result. Built with the SDK's validator into one script, held as a string.      |
+| `validationProtocol.ts`     | The messages between the worker and the main thread.                                                                                                                              |
+| `surface.ts`                | Building the snapshot from named fields, canonical JSON, and the SHA-256 hash.                                                                                                    |
+| `types.ts`                  | `InputResolver`, `InputQuestion`, `RoundInfo`, `CallOptions`, `Fetch`, and the SDK types re-exported for hosts.                                                                   |
 
 **Not in this module:** models, tool-name namespacing, approvals, event formatting, retries, the timer on waiting for a person, and anything specific to Arranger. Those belong to the host.
 
@@ -85,7 +95,7 @@ sequenceDiagram
         M-->>S: items
     end
     C->>C: toSurfaceSnapshot, hashSurface
-    C->>C: compileOutputValidators, on a fresh Ajv instance
+    C->>C: screenOutputSchemas, then register them with the validation worker
     alt the surface was read
         C-->>H: McpClient, with surface set
     else a read failed
@@ -94,7 +104,7 @@ sequenceDiagram
     end
 ```
 
-`refreshSurface()` runs the same read, from `discover()` onward, and replaces both the snapshot and the compiled validators. Host-core calls it at the start of each run, so a redeploy is seen even though a server may mark its lists fresh for a long time. Arranger's MCP server, for example, marks them fresh for an hour.
+`refreshSurface()` runs the same read, from `discover()` onward, and replaces both the snapshot and the schemas the validation worker holds for this client. Host-core calls it at the start of each run, so a redeploy is seen even though a server may mark its lists fresh for a long time. Arranger's MCP server, for example, marks them fresh for an hour.
 
 A list the server does not advertise is not requested, and is recorded as empty.
 
@@ -144,19 +154,57 @@ sequenceDiagram
     M-->>S: CallToolResult
     S-->>L: value, not input_required
     L-->>C: result, with wireMs, waitingMs 0, rounds 0
-    C->>C: checkToolOutput(validators, name, result)
+    C->>C: checkToolOutput(name, result), in the validation worker
     alt no outputSchema, isError true, or content matches
         C-->>H: result
-    else no structuredContent, content does not match,<br/>or the schema was not compiled
+    else no structuredContent, content does not match, the schema was refused,<br/>or the check ran past its time limit or heap
         C-->>H: output_invalid, with the result and why
+    else the caller aborted during the check
+        C-->>H: cancelled
     end
 ```
 
 **Why `request()` instead of the SDK's `callTool()`:** when a tool declares an `outputSchema` and replies `input_required`, that reply has no `structuredContent`. With `tools/list` cached, `callTool()` throws `-32600` on that reply, and without the cache it returns the reply mistyped. Phase 0's S2 confirmed both against `execute_query` on Arranger's MCP server ([results](https://github.com/overture-stack/arranger/blob/main/.dev/docs/mcp-host/phase0-results.md#s2-calltool-against-request)). So this module validates the final result itself.
 
-A schema over `MAX_OUTPUT_SCHEMA_BYTES` (64 KiB) or deeper than `MAX_OUTPUT_SCHEMA_DEPTH` (32 levels) is never compiled, since it comes from the server. The tool still runs, and each of its results is `output_invalid`.
+A schema over `MAX_OUTPUT_SCHEMA_BYTES` (64 KiB), deeper than `MAX_OUTPUT_SCHEMA_DEPTH` (32 levels), or containing `$async` is never compiled, since it comes from the server. `$async` makes the SDK's validator return a promise, which reads as valid and later rejects unhandled. The tool still runs, and each of its results is `output_invalid`.
 
 **Tested in** `client.test.ts` (output checks, rejected calls) and `outputValidation.test.ts`.
+
+## Checking results in a worker
+
+A server's schema can make validation run for seconds, with a backtracking `pattern`, or exhaust memory, with a recursive `anyOf`, within the size and depth limits. So results are checked in a worker thread with a time limit and a heap limit.
+
+**One worker serves the whole process**, since under Electron the main process and its workers share one heap region of about 4 GB. It starts on the first check, runs with the largest heap any client asks for, is replaced when idle if a larger request arrives, and stops when the last client closes. It is `unref`'d, so it never keeps the process alive.
+
+**The queue lives in the main thread.**
+
+1. A check waits until the worker is free.
+2. The result is then written out as JSON and sent, and its timer starts. JSON blocks the main thread far less than a structured clone, and no waiting check holds a second copy.
+3. The worker parses it, compiles the tool's schema on first use, and validates.
+4. Past the time limit, or out of heap, the worker is terminated and the check is `output_invalid`. The next check starts a new worker, sent every client's schemas again.
+
+So one server's slow check delays the others without using up their time, and ending a worker loses nothing still waiting.
+
+**Each client has its own Ajv instance in the worker**, replaced on each snapshot and dropped on `close()`, since Ajv serves a schema with an `$id` from its cache.
+
+**The worker is loaded from a string.** `scripts/buildValidationWorker.js` bundles `outputValidationWorker.ts` with the SDK's validator into one script, written into `src/generated/` as a string with the SDK version it was built from. A file loaded by path wouldn't survive an app's bundling or asar packaging, and the module reads no files. The worker starts with `execArgv: []`, so this process's flags never reach it. Upgrading the SDK means rebuilding and releasing this module: `validationWorker.test.ts` fails when the versions differ.
+
+**The defaults are measured under Electron**, by `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs`, since Node doesn't count a result copied into a worker against its heap. For that reason the app's Electron check, not a module test, confirms the heap default. Under Electron 45.3.4, with Arranger-shaped results of 32 to 128 million characters of JSON:
+
+| Results                                       | Heap per million characters | Slowest check from a cold start |
+| --------------------------------------------- | --------------------------- | ------------------------------- |
+| Long values, nested hits and buckets in ASCII | 2.0 to 2.3 MB               | 139 ms                          |
+| The same in CJK                               | 3.6 to 4.1 MB               | 208 ms                          |
+| Many tiny objects, ASCII and CJK              | 3.4 to 5.2 MB               | 552 ms                          |
+
+- **Heap:** a result is estimated to need 12 MB plus 5.3 MB per million characters, and is sent only if the heap is twice that. The default heap gives that room to the largest result `maxResponseBytes` allows, taking its structured content as half the response: 736 MB at 128 MiB, capped at 1 GB.
+- **Time:** 6 s, about ten times the slowest check, for slower machines and load.
+
+**Why the margin.** Electron 45.3.4 aborted the whole process, not just the worker, when a large result ran out of heap just under its need: at 130 and 135 MB for 64 MiB of long-value JSON. At 110, 120 and 140 MB, and at every heap under Node, only the worker ended, as it did for a hostile schema at every heap. Moving checks into a separate process is tracked in `.dev/tech-debt.md`.
+
+**Memory budget**, assuming one host per process: one call's main-process peak plus the worker is about 0.5 GB plus 736 MB at the defaults, and 1.1 GB plus 1 GB at the ceilings, both well under the 4 GB region.
+
+**Tested in** `validationWorker.test.ts` (time and heap limits, refusing a result too large to check, the queue, schemas kept apart, aborts, closing, replacing the worker, the worker's options and SDK version) and `client.test.ts` (a slow check ending as `output_invalid`, a caller's abort during a check).
 
 ## Bounding responses
 

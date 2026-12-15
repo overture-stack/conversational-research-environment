@@ -74,6 +74,7 @@ flowchart LR
 | `providers/openAiCompatible.ts` | The Chat Completions client on `eventsource-parser`, and Ollama's native window and digest reads.                                                                              |
 | `constants.ts`                  | Every set of values the module defines, such as event types and done reasons, as `as const` objects the union types derive from.                                               |
 | `utils.ts`                      | General helpers: `isRecord`, `parseJson`, `errorMessage`, `untilAborted`, and `assertTimeout`, since a Node timer above 2^31−1 ms fires at once.                               |
+| `index.ts`                      | The public surface, with every export listed by name. `index.test.ts` pins its values and types, so a change to the surface changes that test too.                             |
 
 **Not in this module:** presentation, persistence, reading configuration or the environment, and Arranger knowledge. The data-crossing rule is in it, so every consumer gets it: see [State and data crossing](#state-and-data-crossing).
 

@@ -8,6 +8,8 @@ Configuration is done through `options`, nothing is read from the environment or
 
 The model is reached through a provider (`LlmProvider`): `OpenAiCompatibleProvider` speaks Chat Completions to Ollama, vLLM, LM Studio or hosted OpenAI, and never retries.
 
+A consumer depends on this package alone. It re-exports the errors and types it uses from `mcp-client`, such as `AuthProvider` for a server's `auth` and `ElicitResult` for answering a confirmation.
+
 Not published yet: the package is `private` until it moves to a repository of its own.
 
 For how it works inside, see [`mcp-host-core` Architecture](docs/architecture.md).
@@ -60,7 +62,7 @@ await host.close();
 - `InsecureTransportError`, a `TypeError` re-exported from `mcp-client`, when a server's `auth` would go over plain HTTP to a non-loopback host.
 - `ServerSetError` when its servers would break the data-crossing rule (see [Data crossing](#data-crossing)).
 
-After that, it throws whatever connecting throws, such as for an unreachable server, once it has closed the others.
+After that, it throws whatever connecting throws, such as for an unreachable server, once it has closed the others. That includes `ResponseTooLargeError`, a `TypeError` re-exported from `mcp-client`, when a server's response passes its connection's `maxResponseBytes`.
 
 `run` throws only when a run is already active, or carried content is given to a conversation that has begun, and otherwise resolves with the `done` event, emitted once the run is over.
 
@@ -93,7 +95,7 @@ await host.run({
 | `approvalTimeoutMs`  | How long an `ask` waits. One that times out counts as denied.                                                                                                                                                                                                                                                                                                                                                                                                                         | Optional     | No limit           |
 | `toolResultMaxChars` | A cap on each tool message, with the cut noted. Events keep the full result.                                                                                                                                                                                                                                                                                                                                                                                                          | Optional     | No cap             |
 | `fetch`              | The function every server's requests go through, such as Electron's `net.fetch`, so they honour the computer's proxy settings and certificates. One for the host: a server's `connection` cannot carry its own. The provider takes its own, in its constructor. Its type, `Fetch`, is exported.                                                                                                                                                                                       | Optional     | The global `fetch` |
-| `onServerError`      | Receives errors a server's client raises outside any call.                                                                                                                                                                                                                                                                                                                                                                                                                            | Optional     | None, so dropped   |
+| `onServerError`      | Receives errors a server's client raises outside any call, such as one naming `maxResponseBytes` when a change notification passes it.                                                                                                                                                                                                                                                                                                                                                | Optional     | None, so dropped   |
 | `state`              | A saved `host.state()` to continue from.                                                                                                                                                                                                                                                                                                                                                                                                                                              | Optional     | A new conversation |
 
 ## The provider

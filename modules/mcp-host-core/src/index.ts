@@ -1,5 +1,18 @@
-// `create` and the provider throw these, and take a `Fetch`, so a consumer needs no dependency on mcp-client.
-export { type Fetch, InsecureTransportError, UnsupportedSchemeError } from '@overture-stack/mcp-client';
+// mcp-client's errors and types used in host-core's own API, so a consumer needs no dependency on mcp-client.
+export {
+	type AuthProvider,
+	type CallOutcome,
+	type CallToolResult,
+	type ElicitResult,
+	type Fetch,
+	InsecureTransportError,
+	type McpClientOptions,
+	ResponseTooLargeError,
+	type ServerCapabilities,
+	type SurfaceSnapshot,
+	type Tool,
+	UnsupportedSchemeError,
+} from '@overture-stack/mcp-client';
 export {
 	type Answer,
 	type ApprovalCall,

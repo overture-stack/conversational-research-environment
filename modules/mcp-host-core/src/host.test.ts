@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { after, before, mock, suite, test } from 'node:test';
 
-import { type Fetch, InsecureTransportError, McpClient, UnsupportedSchemeError } from '@overture-stack/mcp-client';
+import {
+	type Fetch,
+	InsecureTransportError,
+	McpClient,
+	ResponseTooLargeError,
+	UnsupportedSchemeError,
+} from '@overture-stack/mcp-client';
 
 import { createHarness, name, outputs, withHost, withServer } from '#testing/harness.js';
 import { chunk, events, startModelServer, usageChunk, writeStream } from '#testing/modelServer.js';
@@ -18,6 +24,7 @@ import { TOOL_MESSAGES } from './toolMessages.js';
 
 import {
 	InsecureTransportError as ExportedInsecureTransportError,
+	ResponseTooLargeError as ExportedResponseTooLargeError,
 	UnsupportedSchemeError as ExportedUnsupportedSchemeError,
 } from './index.js';
 
@@ -364,6 +371,16 @@ suite('McpHost', () => {
 			} finally {
 				connects.mock.restore();
 			}
+		});
+
+		test("rejects with mcp-client's ResponseTooLargeError when a server's response passes maxResponseBytes", async () => {
+			const harness = createHarness(server, [], {
+				servers: [
+					{ key: 'test', containsOnlyOpenData: true, connection: { url: server.url, maxResponseBytes: 64 } },
+				],
+			});
+			await assert.rejects(McpHost.create(harness.options), ResponseTooLargeError);
+			assert.equal(ResponseTooLargeError, ExportedResponseTooLargeError, 'the index re-exports the same class');
 		});
 
 		test("sends every server's requests through the host's fetch", async () => {

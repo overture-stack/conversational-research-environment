@@ -82,16 +82,16 @@ Checks run one at a time in a worker thread shared by every client in the proces
 
 Each also carries `wireMs`, `waitingMs` (in the resolver) and `rounds`.
 
-| Outcome                | Meaning                                                                                                                      |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `result`               | The tool ran. Includes `isError: true`.                                                                                      |
-| `output_invalid`       | The tool ran, but its `structuredContent` failed the tool's `outputSchema`, or couldn't be checked within its limits.        |
-| `rejected`             | A JSON-RPC error, with its `code`, `message` and `data`.                                                                     |
-| `input_state_rejected` | The server refused the echoed `requestState`, for example once expired.                                                      |
-| `input_failed`         | The client could not answer: an unsupported request, or the resolver or `onRound` threw.                                     |
-| `rounds_exceeded`      | Still asking after `maxRounds`.                                                                                              |
-| `cancelled`            | The caller's signal aborted the call.                                                                                        |
-| `transport_error`      | A request leg got no usable answer; `kind` says why. `response_too_large` means the server answered past `maxResponseBytes`. |
+| Outcome                | Meaning                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`               | The tool ran. Includes `isError: true`.                                                                                                                                   |
+| `output_invalid`       | The tool ran, but its `structuredContent` failed the tool's `outputSchema`, or couldn't be checked within its limits.                                                     |
+| `rejected`             | A JSON-RPC error, with its `code`, `message` and `data`.                                                                                                                  |
+| `input_state_rejected` | The server refused the echoed `requestState`, for example once expired.                                                                                                   |
+| `input_failed`         | The client could not answer: an unsupported request, a `requestedSchema` past `MAX_OUTPUT_SCHEMA_DEPTH` or `MAX_OUTPUT_SCHEMA_BYTES`, or the resolver or `onRound` threw. |
+| `rounds_exceeded`      | Still asking after `maxRounds`.                                                                                                                                           |
+| `cancelled`            | The caller's signal aborted the call.                                                                                                                                     |
+| `transport_error`      | A request leg got no usable answer; `kind` says why. `response_too_large` means the server answered past `maxResponseBytes`.                                              |
 
 ## Surface hash
 

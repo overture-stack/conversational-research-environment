@@ -2,13 +2,13 @@
 
 ## modules/mcp-client
 
-### An elicitation's `requestedSchema` must have a depth and size limit
+### A tool's `inputSchema` has no depth or size limit
 
-**File:** `modules/mcp-client/src/confirmationLoop.ts` (`isFormQuestion`)
-**Severity:** blocks publishing `mcp-client` (MCP host plan §4.1), and must be fixed before the CRE desktop app ships, since users can add their own servers (plan §2.4)
+**File:** `modules/mcp-client/src/surface.ts` (`toSurfaceSnapshot`), `modules/mcp-host-core/src/registry.ts`
+**Severity:** must be fixed before the CRE desktop app ships, since users can add their own servers (MCP host plan §2.4)
 **Kind:** hardening
-**Issue:** A form-mode elicitation's `requestedSchema` comes from the server, and `isFormQuestion` checks only that it is an object. Host-core passes it unchanged to the input resolver and in the `INPUT_REQUIRED` event. A deeply nested schema from a buggy or hostile server could exhaust a form renderer that recurses over it. A tool's `outputSchema`, the same kind of untrusted schema, is already refused past `MAX_OUTPUT_SCHEMA_DEPTH` and `MAX_OUTPUT_SCHEMA_BYTES` in `outputValidation.ts`.
-**Fix:** Apply the same two limits to `requestedSchema` before the person is asked anything, and end the call as `input_failed` past either, as `formQuestions` does for a malformed request. Test with a schema past each limit.
+**Issue:** A tool's `inputSchema` comes from the server, and neither module limits it. Host-core passes it to the model unchanged as the tool's `parameters`, so one deeply nested or very large schema can fill the model's context, slow or break the provider's request, or exhaust anything that walks it. `outputSchema` and an elicitation's `requestedSchema` are refused past `MAX_OUTPUT_SCHEMA_DEPTH` and `MAX_OUTPUT_SCHEMA_BYTES`, through `schemaLimitBroken`.
+**Fix:** Apply `schemaLimitBroken` to each tool's `inputSchema` when the surface is read, and leave a tool past either limit out of the model's tool list, under a new `LEFT_OUT_REASONS` entry beside the name collision host-core already reports. Test with a schema past each limit.
 **Standalone:** yes
 
 ### Export the `fetch` wrapper once the app calls the SDK's sign-in code itself

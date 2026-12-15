@@ -4,6 +4,7 @@ import { type ElicitResult, type InputRequiredResult, isInputRequiredResult } fr
 
 import { isRecord } from './json.js';
 import { type CallOutcome, classifyError, errorMessage, type OutcomeFields } from './outcomes.js';
+import { schemaLimitBroken } from './outputValidation.js';
 import { type InputResolver, type RoundInfo } from './types.js';
 
 /** Retries allowed after the original request, as in the SDK. */
@@ -100,6 +101,16 @@ const formQuestions = (
 			});
 		}
 		const { message, requestedSchema } = request.params;
+		const broken = schemaLimitBroken(requestedSchema);
+		if (broken) {
+			throw new EndCall({
+				outcome: 'input_failed',
+				reason: 'unsupported_request',
+				key,
+				method: request.method,
+				message: `The server's requestedSchema for ${key} ${broken}`,
+			});
+		}
 		return {
 			key,
 			ask: async (signal) => {

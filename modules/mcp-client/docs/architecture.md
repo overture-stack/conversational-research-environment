@@ -258,7 +258,7 @@ flowchart TD
     tooMany -->|"no"| onRound["onRound: callId, round,<br/>requestState, keys"]
     onRound -->|"throws"| failedObserver(["input_failed:<br/>resolver_error"])
     onRound --> check["formQuestions checks<br/>every entry before asking any"]
-    check -->|"not a form elicitation,<br/>or no resolver"| unsupported(["input_failed:<br/>unsupported_request"])
+    check -->|"not a form elicitation, no resolver,<br/>or a requestedSchema past the size or depth limit"| unsupported(["input_failed:<br/>unsupported_request"])
     check --> anyQuestions{"Any questions?"}
     anyQuestions -->|"no"| pause["Wait 250 ms"]
     pause -->|"aborted"| cancelled2(["cancelled"])
@@ -275,6 +275,7 @@ Points the diagram cannot show:
 - **`maxRounds` counts retries**, not replies. With the default of 10, the eleventh `input_required` ends the call, and that round is never reported to `onRound`.
 - **A round without questions still counts toward `maxRounds`.**
 - **The whole round is checked before anything is asked.** A round with one form and one URL-mode request asks the person nothing.
+- **A `requestedSchema` gets the same limits as an `outputSchema`**, `MAX_OUTPUT_SCHEMA_DEPTH` and `MAX_OUTPUT_SCHEMA_BYTES`, since host-core passes it to the resolver and to the person's form unchanged, and a form renderer may recurse over it.
 - **`#call` never rejects.** Anything unexpected inside the loop becomes `transport_error` with kind `unknown`.
 
 **Tested in** `confirmationLoop.test.ts` (each exit, with scripted replies) and `client.test.ts` (round counting and limits).

@@ -93,15 +93,6 @@ The message reaches host-core's `tool_call_end` event whole, as the outcome (`mo
 **Fix:** Bound each read by bytes, and report a reply past the limit as a model error. Read at most `MAX_ERROR_BODY_CHARS` worth of an error body. Past any limit, abort the request through the provider's own `AbortController`, joined to the caller's signal: under Electron's `net.fetch`, only cancelling the body leaves the connection open ([`fetch-option.md`](docs/mcp-host/fetch-option.md#8-fixes-needed-under-every-option) §8). Apply the limit inside the provider, so it holds whatever `fetch` the app passes in. Test with an oversized streamed reply, an oversized whole reply and an oversized error body, and that each ends the connection.
 **Standalone:** yes
 
-### A policy's `deny` reaches the model as the user declining
-
-**File:** `modules/mcp-host-core/src/toolMessages.ts` (`toolMessageFor`, `TOOL_MESSAGES.denied`)
-**Severity:** low
-**Kind:** model-facing wording
-**Issue:** Every `denied` outcome gets "The user declined the call", whether `by` is `person`, `timeout`, `policy` or `policy_error`, so a call the policy denied without asking anyone tells the model a person refused it.
-**Fix:** Give `denied` a fixed wording for each `by`, such as "The call was not permitted" for a policy, so the model is told what happened and transcripts still compare.
-**Standalone:** yes
-
 ### Results kept over a session have no memory budget
 
 **File:** `modules/mcp-host-core/src/events.ts` (`tool_call_end`), and whatever in the app keeps events or results

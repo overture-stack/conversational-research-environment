@@ -211,6 +211,7 @@ flowchart TD
 ```
 
 - **The text the model sees** is the tool's own content only for `result`, plus the server's message for `rejected`. Every other outcome has fixed wording, which is why only those two mark a server as having returned data.
+- **A denial's wording says who or what denied the call**: the person, the approval's timeout, the policy, or a policy that failed. Only the person's says the user declined, and a failed policy's own message stays in the `tool_result` event.
 - **The cap** cuts a tool message to `toolResultMaxChars` with the cut noted. The `tool_result` event keeps the whole outcome.
 - **A call the time limit cut off** gets the transport-error wording, since whether it ran is unknown, not "the user cancelled".
 

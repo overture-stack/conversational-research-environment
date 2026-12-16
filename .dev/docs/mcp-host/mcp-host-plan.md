@@ -214,23 +214,26 @@ A **turn** is one `generate()` call. A run:
 
 **Every tool call gets a tool message**, or the conversation cannot continue: OpenAI-style APIs reject an assistant message whose tool calls lack replies. Host-core writes one before a run ends or its state is saved, with fixed wording so transcripts compare:
 
-| What happened                                  | Tool message (an error unless noted)                                                                                                           |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `result`                                       | The content; an error only if `isError`                                                                                                        |
-| `output_invalid`                               | The result did not match the tool's declared output                                                                                            |
-| `rejected`                                     | The server rejected the call, with its message                                                                                                 |
-| `input_state_rejected`                         | The confirmation was no longer accepted; the call did not run                                                                                  |
-| `input_failed`                                 | The confirmation could not be answered; the call did not run                                                                                   |
-| `rounds_exceeded`                              | The server kept asking for input; the call was abandoned                                                                                       |
-| `cancelled`                                    | The user cancelled the call                                                                                                                    |
-| `transport_error`                              | No usable answer came back; whether the call ran is unknown                                                                                    |
-| Approval denied                                | The user declined the call                                                                                                                     |
-| Malformed call (counts against the call limit) | The call could not be parsed                                                                                                                   |
-| A name no server's tool has (counts too)       | There is no tool with this name                                                                                                                |
-| Refused as a data crossing                     | Not run: this conversation holds data from server "<key>", which may not reach server "<key>". Only the user can carry data to another server. |
-| Not run, after a limit or cancellation         | The run stopped before this call                                                                                                               |
-| Saved while waiting on a confirmation          | The confirmation was abandoned; the call did not run                                                                                           |
-| Saved while the call was on the wire           | No usable answer came back; whether the call ran is unknown                                                                                    |
+| What happened                                                          | Tool message (an error unless noted)                                                                                                           |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`                                                               | The content; an error only if `isError`                                                                                                        |
+| `output_invalid`                                                       | The result did not match the tool's declared output                                                                                            |
+| `rejected`                                                             | The server rejected the call, with its message                                                                                                 |
+| `input_state_rejected`                                                 | The confirmation was no longer accepted; the call did not run                                                                                  |
+| `input_failed`                                                         | The confirmation could not be answered; the call did not run                                                                                   |
+| `rounds_exceeded`                                                      | The server kept asking for input; the call was abandoned                                                                                       |
+| `cancelled`                                                            | The user cancelled the call                                                                                                                    |
+| `transport_error`                                                      | No usable answer came back; whether the call ran is unknown                                                                                    |
+| Approval denied by the person                                          | The user declined the call                                                                                                                     |
+| Approval timed out                                                     | The user did not answer in time; the call did not run                                                                                          |
+| Denied by the approval policy                                          | This call is not permitted                                                                                                                     |
+| The approval policy threw, or returned something other than a decision | Approval could not be decided; the call did not run                                                                                            |
+| Malformed call (counts against the call limit)                         | The call could not be parsed                                                                                                                   |
+| A name no server's tool has (counts too)                               | There is no tool with this name                                                                                                                |
+| Refused as a data crossing                                             | Not run: this conversation holds data from server "<key>", which may not reach server "<key>". Only the user can carry data to another server. |
+| Not run, after a limit or cancellation                                 | The run stopped before this call                                                                                                               |
+| Saved while waiting on a confirmation                                  | The confirmation was abandoned; the call did not run                                                                                           |
+| Saved while the call was on the wire                                   | No usable answer came back; whether the call ran is unknown                                                                                    |
 
 **Tool calls run one at a time**, so transcript order is execution order and each client has one call in flight. No Arranger tool gains from parallel calls.
 

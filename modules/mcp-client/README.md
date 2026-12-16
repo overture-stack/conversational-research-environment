@@ -57,7 +57,7 @@ A tool's result is checked against its `outputSchema` from the latest snapshot. 
 Checks run one at a time in a worker thread shared by every client in the process, so a server's schema can't take the main thread's time or memory:
 
 - A check past `outputValidationTimeoutMs`, or out of heap, is `output_invalid`. Each check is timed from when the worker takes it, so one server's slow check never uses up another's time.
-- A result whose JSON wouldn't fit the heap with twice the room it needs is `output_invalid` without being checked: under Electron, a worker running out of heap just under its limit can abort the whole process. Every result fits at the default `maxResponseBytes`; past about 180 MiB, the largest can't be checked.
+- A result whose JSON wouldn't fit the heap with twice the room it needs is `output_invalid` without being checked: under Electron, a worker running out of heap just under its limit can abort the whole process. At the default `maxResponseBytes`, every result whose structured content is at most half the response fits, as it does when the server also sends that content as text. Past about 180 MiB, the largest can't be checked.
 - A caller's abort during a check makes the call `cancelled`.
 
 ## Options

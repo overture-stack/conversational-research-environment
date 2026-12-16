@@ -68,8 +68,9 @@ export type McpClientOptions = {
 	 *
 	 * @remarks
 	 * An address that isn't `http:` or `https:` is refused with `UnsupportedSchemeError` before `fetch` is called. A
-	 * call ended by any `TypeError` but a refused response, that refusal included, reports `kind: 'network'`. Through
-	 * the SDK's `withOAuth` middleware, which this client doesn't use, it would report `unauthorized`.
+	 * call ended by a refused response reports `kind: 'response_too_large'`, and one ended by any other `TypeError`,
+	 * `UnsupportedSchemeError` included, reports `kind: 'network'`. Through the SDK's `withOAuth` middleware, which
+	 * this client doesn't use, it would report `unauthorized`.
 	 *
 	 * @defaultValue The global `fetch`
 	 */

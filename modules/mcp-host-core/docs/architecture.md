@@ -117,6 +117,8 @@ sequenceDiagram
 
 The resolver and the change callback are host-core's own, which is why host-core connects the clients rather than taking connected ones: `McpClient.connect` fixes both at connect. The `fetch` is the host's too, and `ServerConfig.connection` leaves it out, so no server's requests can miss it.
 
+Servers connect in parallel, but `Connections` lists them in the order of `options.servers`, whichever finishes first and across reconnects. That order is the order of the model's tools and of every event listing servers, so two hosts with the same configuration offer the model the same request.
+
 **Tested in** `host.test.ts` (`create`), `crossing.test.ts` (`assertServersApart`, `data crossing`) and `state.test.ts` (`restoreState`).
 
 ## A run

@@ -24,26 +24,30 @@ export type RefreshError = { key: string; message: string };
 /** The connections of one conversation, by server key. */
 export class Connections {
 	readonly #servers = new Map<string, Connected>();
+	/** The configured keys, in configuration order, which servers connecting in parallel would not keep. */
+	readonly #order: string[];
 	readonly #options: Pick<McpHostOptions, 'confirmations' | 'onServerError' | 'clientInfo' | 'fetch'>;
 	readonly #resolve: QuestionResolver;
 
 	/**
-	 * @param options - The host's options, for confirmations, the server error handler and the client's name.
+	 * @param options - The host's options, for the servers' order, confirmations, the server error handler and the
+	 * client's name.
 	 * @param resolve - Answers a server's question; used only when the consumer answers confirmations.
 	 */
 	constructor(options: McpHostOptions, resolve: QuestionResolver) {
 		this.#options = options;
+		this.#order = options.servers.map(({ key }) => key);
 		this.#resolve = resolve;
 	}
 
-	/** Every connected server, in the order each first connected. */
+	/** Every connected server, in configuration order. */
 	all(): Connected[] {
-		return [...this.#servers.values()];
+		return this.#order.flatMap((key) => this.#servers.get(key) ?? []);
 	}
 
-	/** Every connected server's key, in the order each first connected. */
+	/** Every connected server's key, in configuration order. */
 	keys(): string[] {
-		return [...this.#servers.keys()];
+		return this.all().map(({ config }) => config.key);
 	}
 
 	/** The connected server with this key, if there is one. */

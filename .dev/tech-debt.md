@@ -29,13 +29,13 @@
 **Fix:** Time each request leg separately and report their sum beside `wireMs`, or report the pauses and `onRound` time as their own fields so the harness can subtract them.
 **Standalone:** no; decide with the harness's metric definitions when Phase 4 resumes
 
-### A refused change-notification event can be resumed and refused again without end
+### A refused event on a resumed stream is retried, and never ends its call
 
-**File:** `modules/mcp-client/src/operations.ts` (`Operations.refused`), and the SDK's `StreamableHTTPClientTransport`
-**Severity:** low: each attempt is capped at `maxResponseBytes`, and a hostile server can already stream without end under the limit. Arranger's change-notification stream sends no event ids, so it can't trigger this
-**Kind:** resource use
-**Issue:** When an event on the `subscriptions/listen` stream passes `maxResponseBytes`, the client refuses it and the SDK reports the error to `onError`. If the stream's events carry ids, the SDK then resumes it with `Last-Event-ID`, restarting its attempt count each time (`dist/index.mjs:1636-1652` in SDK 2.4.0). A buggy server that replays the same oversized event makes the client download it again and again, at the server's own `retry:` interval or after a backoff of 1 to 30 s, with an `onError` report each time.
-**Fix:** After a refusal on the change-notification stream, close that stream and report it once, rather than leaving the SDK to resume it. Test with a stream that replays one oversized event.
+**File:** `modules/mcp-client/src/fetch.ts` (`describeRequest`), `modules/mcp-client/src/operations.ts` (`Operations.refused`), and the SDK's `StreamableHTTPClientTransport`
+**Severity:** medium: a call whose resumed stream is refused ends only at `requestTimeoutMs`, as a timeout. Each attempt is capped at `maxResponseBytes`, so memory stays bounded. Arranger's change-notification stream sends no event ids, so it can't trigger the first case below
+**Kind:** resource use, correctness
+**Issue:** When a stream whose events carry ids drops, the SDK resumes it with a `GET` carrying `Last-Event-ID`, restarting its attempt count each time (`dist/index.mjs:1629-1652` in SDK 2.4.0). That `GET` carries none of the original request's headers (`_startOrAuthSse`), so it has no correlation id, and `describeRequest` reads every such `GET` as the change-notification stream, whose refusals `Operations.refused` ignores. Two cases follow. On the `subscriptions/listen` stream, a buggy server that replays the same oversized event makes the client download it again and again, at the server's own `retry:` interval or after a backoff of 1 to 30 s, with an `onError` report each time. On a call's own stream, which the SDK resumes when it drops after an event with an id and before the result, a refusal aborts that request but not the call, so the SDK resumes it again. The call then ends at `requestTimeoutMs` as a timeout rather than as `response_too_large`, so the model is not told to ask for less.
+**Fix:** After a refusal on the change-notification stream, close that stream and report it once, rather than leaving the SDK to resume it. End a call whose resumed stream is refused with that refusal. The resumed request's headers can't tell the two streams apart, so this needs another way to link a resumed request to its call. Test each with a stream that replays one oversized event.
 **Standalone:** yes
 
 ### Error messages carry text from a server with no length limit

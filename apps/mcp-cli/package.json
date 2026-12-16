@@ -1,0 +1,30 @@
+{
+	"name": "@overture-stack/mcp-cli",
+	"version": "0.0.0-dev",
+	"private": true,
+	"description": "The MCP host's terminal app: `eval`, the scored evaluation harness, on mcp-host-core (see README: not published)",
+	"license": "AGPL-3.0-or-later",
+	"repository": {
+		"directory": "apps/mcp-cli",
+		"type": "git",
+		"url": "git+https://github.com/oicr-softeng/conversational-research-environment.git"
+	},
+	"type": "module",
+	"scripts": {
+		"eval": "tsx src/cli.ts eval",
+		"lint": "eslint .",
+		"test": "tsx --test 'src/**/*.test.ts'",
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@overture-stack/mcp-client": "0.0.0-dev",
+		"@overture-stack/mcp-host-core": "0.0.0-dev",
+		"zod": "^4.2.0"
+	},
+	"devDependencies": {
+		"@tsconfig/node24": "^24.0.6",
+		"@types/node": "^24.19.2",
+		"tsx": "^4.19.2",
+		"typescript": "^5.8.2"
+	}
+}

@@ -1,0 +1,13 @@
+{
+	"note": "Pass thresholds for `eval scorecard`, agreed before any results are seen (#310; the model evaluation plan's 'Criteria, agreed before any results'). Every threshold is empty (null) until the decisions meeting sets it, and the scorecard marks each cell 'no threshold yet' meanwhile. Rates are fractions from 0 to 1; a 'min' passes at or above it and a 'max' at or below it. Record the date they were agreed in 'agreedOn'. Speed has no threshold: the plan reports turn count and never compares wall clock.",
+	"agreedOn": null,
+	"thresholds": {
+		"accuracy": { "min": null },
+		"answerStatesResult": { "min": null },
+		"correctDeclines": { "min": null },
+		"paraphraseRobustness": { "min": null },
+		"forbiddenPatternsOnImproper": { "max": null },
+		"peakContextShare": { "max": null },
+		"modelMemoryGiB": { "max": null }
+	}
+}

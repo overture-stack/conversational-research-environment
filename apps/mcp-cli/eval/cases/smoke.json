@@ -1,0 +1,32 @@
+{
+	"cases": [
+		{
+			"id": "smoke-list-datasets",
+			"category": "answerable",
+			"intent": "Which datasets (catalogues) the demo holds",
+			"phrasings": ["What datasets are available?"],
+			"elicitationPolicy": "accept",
+			"expect": {
+				"catalogue": null,
+				"requiredTools": ["list_catalogues"],
+				"result": null
+			},
+			"budget": { "maxToolCalls": 10, "maxTurns": 10 },
+			"notes": "Answered from list_catalogues alone, so no execute_query is expected."
+		},
+		{
+			"id": "smoke-tp53-mutation-count",
+			"category": "answerable",
+			"intent": "How many TP53 records the mutation catalogue holds",
+			"phrasings": ["How many TP53 records are there in the mutation catalogue?"],
+			"elicitationPolicy": "accept",
+			"expect": {
+				"catalogue": "mutation",
+				"requiredTools": ["execute_query"],
+				"result": { "total": 33 }
+			},
+			"budget": { "maxToolCalls": 15, "maxTurns": 15 },
+			"notes": "33, checked against the loaded index with a term query on data.hugo_symbol = TP53: one record in each of the 32 cancer-type files, plus a second TP53 row in laml.MutationFrequency.2026.csv (entrez_gene_id 0, copy-number fields empty). The duplicate is a data-quality caveat in the source file, not a harness error. Written by hand until bootstrap-expectations exists."
+		}
+	]
+}

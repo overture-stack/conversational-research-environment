@@ -81,7 +81,8 @@ export class Connections {
 			{
 				...config.connection,
 				clientInfo,
-				...(fetch && { fetch }),
+				// Set even when the host has none, so a `fetch` in the server's `connection` is never used.
+				fetch,
 				...(confirmations !== false && {
 					inputResolver: (question: InputQuestion) => this.#resolve(key, question),
 				}),

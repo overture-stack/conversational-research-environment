@@ -418,6 +418,24 @@ suite('McpHost', () => {
 			assert.equal(config.key, 'test');
 		});
 
+		test("ignores a fetch that a server's configuration carries anyway", async () => {
+			let called = false;
+			const connection = {
+				url: server.url,
+				fetch: async (input: string, init?: RequestInit) => {
+					called = true;
+					return globalThis.fetch(input, init);
+				},
+			};
+			const harness = createHarness(server, [], {
+				servers: [{ key: 'test', containsOnlyOpenData: true, connection }],
+			});
+
+			await withHost(harness, async () => {
+				assert.equal(called, false);
+			});
+		});
+
 		test('fails, closing what it opened, when a server cannot be reached', async () => {
 			const closes = mock.method(McpClient.prototype, 'close');
 			try {

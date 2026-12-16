@@ -1,0 +1,16 @@
+{
+	"$schema": "https://json.schemastore.org/tsconfig",
+	"compilerOptions": {
+		"module": "nodenext",
+		"moduleResolution": "nodenext",
+		"noEmit": true,
+		"noImplicitAny": true,
+		"noImplicitReturns": true,
+		"noUncheckedIndexedAccess": true,
+		"strict": true,
+		"types": ["node"],
+		"verbatimModuleSyntax": true
+	},
+	"extends": "@tsconfig/node24/tsconfig.json",
+	"include": ["src/**/*"]
+}

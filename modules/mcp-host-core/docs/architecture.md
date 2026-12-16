@@ -160,7 +160,7 @@ flowchart TD
     stopped -->|"yes"| cancelled(["cancelled, or time_limit"])
     stopped -->|"no"| turns{"Turn limit reached?"}
     turns -->|"yes"| turnLimit(["turn_limit"])
-    turns -->|"no"| stale["Between turns: re-read servers that<br/>reported a change, emit tools_changed"]
+    turns -->|"no"| stale["Between turns: re-read servers that<br/>reported a change, reconnecting once<br/>after ReconnectRequiredError,<br/>emit tools_changed"]
     stale --> prepare["prepare: fitToWindow, then the request,<br/>with the retry's nudge or new seed"]
     prepare -->|"cannot fit"| window(["context_window"])
     prepare --> request["model_request"]
@@ -176,6 +176,7 @@ flowchart TD
     decide -->|"without a retry"| failed(["output_limit or empty_reply"])
 ```
 
+- **A reconnect keeps the previous client until the new one has connected**, at a run's start and between turns alike. A server that fails to reconnect between turns keeps its previous client and tools, and its error is in `tools_changed`. At a run's start it ends the run with `surface_error`, and the next run tries again. A client that finishes connecting after the host has closed is closed too, never added.
 - **One retry per model step.** `decideReply` retries only a reply to a request that was not itself a retry, so a cut-off reply whose retry comes back empty ends the run.
 - **A retry changes only the request.** The output-limit retry adds `OUTPUT_LIMIT_RETRY_MESSAGE` and lets the provider `reduceReasoning`; the empty-reply retry uses `seed + 1`. The failed attempt stays in the events, never the state.
 - **A retry counts as a turn.**

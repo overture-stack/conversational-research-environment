@@ -93,15 +93,6 @@ The message reaches host-core's `tool_call_end` event whole, as the outcome (`mo
 **Fix:** Bound each read by bytes, and report a reply past the limit as a model error. Read at most `MAX_ERROR_BODY_CHARS` worth of an error body. Past any limit, abort the request through the provider's own `AbortController`, joined to the caller's signal: under Electron's `net.fetch`, only cancelling the body leaves the connection open ([`fetch-option.md`](docs/mcp-host/fetch-option.md#8-fixes-needed-under-every-option) §8). Apply the limit inside the provider, so it holds whatever `fetch` the app passes in. Test with an oversized streamed reply, an oversized whole reply and an oversized error body, and that each ends the connection.
 **Standalone:** yes
 
-### Re-reading a changed surface between turns never reconnects
-
-**File:** `modules/mcp-host-core/src/connections.ts` (`refreshStale`, `refreshAll`)
-**Severity:** low
-**Kind:** behaviour
-**Issue:** `refreshAll`, at the start of each run, reconnects once when a surface read throws `ReconnectRequiredError`. `refreshStale`, between turns, records the same error in `tools_changed` and keeps the server's previous tools until the next run re-reads it. Nothing records whether the difference is intended.
-**Fix:** Decide whether a between-turn read should reconnect too; if so, give `refreshStale` the same single attempt, and otherwise say why in its doc.
-**Standalone:** yes
-
 ### A policy's `deny` reaches the model as the user declining
 
 **File:** `modules/mcp-host-core/src/toolMessages.ts` (`toolMessageFor`, `TOOL_MESSAGES.denied`)

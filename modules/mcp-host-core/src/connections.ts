@@ -28,6 +28,8 @@ export class Connections {
 	readonly #order: string[];
 	readonly #options: Pick<McpHostOptions, 'confirmations' | 'onServerError' | 'clientInfo' | 'fetch'>;
 	readonly #resolve: QuestionResolver;
+	/** Set by {@link Connections.close}, so a client that finishes connecting afterwards is closed, not added. */
+	#closed = false;
 
 	/**
 	 * @param options - The host's options, for the servers' order, confirmations, the server error handler and the
@@ -64,9 +66,15 @@ export class Connections {
 	 *
 	 * @param config - The server's configuration.
 	 * @param signal - Aborts connecting.
-	 * @throws Whatever `McpClient.connect` throws.
+	 * @throws Whatever `McpClient.connect` throws, and `Error` when the connections were closed while it connected, once
+	 * the new client is closed.
 	 */
 	async connect(config: ServerConfig, signal?: AbortSignal): Promise<void> {
+		this.#servers.set(config.key, await this.#open(config, signal));
+	}
+
+	/** Connects a new client for one server, as {@link Connections.connect} does, without adding it. */
+	async #open(config: ServerConfig, signal?: AbortSignal): Promise<Connected> {
 		const { key } = config;
 		const { confirmations, onServerError, clientInfo, fetch } = this.#options;
 		const client = await McpClient.connect(
@@ -99,17 +107,25 @@ export class Connections {
 			},
 			signal,
 		);
-		this.#servers.set(key, {
+		if (this.#closed) {
+			await Promise.allSettled([client.close()]);
+			throw new Error('The connections were closed while this server was connecting');
+		}
+		return {
 			config,
 			trusted: config.trusted === true,
 			containsOnlyOpenData: config.containsOnlyOpenData === true,
 			client,
 			stale: false,
-		});
+		};
 	}
 
-	/** Closes every server's connection, whether or not each close succeeds. */
+	/**
+	 * Closes every server's connection, whether or not each close succeeds. A client still connecting, such as a
+	 * reconnect's, is closed once it connects, and never added.
+	 */
 	async close(): Promise<void> {
+		this.#closed = true;
 		await Promise.allSettled(this.all().map(({ client }) => client.close()));
 	}
 
@@ -122,49 +138,67 @@ export class Connections {
 	async refreshAll(signal: AbortSignal): Promise<string[]> {
 		const failures = await Promise.all(
 			this.all().map(async (server): Promise<string | undefined> => {
-				server.stale = false;
-				try {
-					await server.client.refreshSurface(signal);
-					return undefined;
-				} catch (error) {
-					if (!(error instanceof ReconnectRequiredError)) {
-						return `${server.config.key}: ${errorMessage(error)}`;
-					}
-				}
-				try {
-					await server.client.close();
-					await this.connect(server.config, signal);
-					return undefined;
-				} catch (error) {
-					return `${server.config.key}: reconnecting failed: ${errorMessage(error)}`;
-				}
+				const failure = await this.#reread(server, signal);
+				return failure === undefined ? undefined : `${server.config.key}: ${failure}`;
 			}),
 		);
 		return failures.filter((failure) => failure !== undefined);
 	}
 
 	/**
-	 * Re-reads the surfaces of servers that reported a change, one at a time. A server whose read fails keeps its
-	 * previous tools.
+	 * Re-reads the surfaces of servers that reported a change, one at a time. A server that requires a reconnect gets
+	 * one attempt. A server whose read or reconnect fails keeps its previous client and tools.
 	 *
 	 * @param signal - Aborts the reads.
-	 * @returns The servers re-read and any read errors, or `undefined` when no server reported a change.
+	 * @returns The servers re-read, each with its current client, and any read errors, or `undefined` when no server
+	 * reported a change.
 	 */
 	async refreshStale(signal: AbortSignal): Promise<{ refreshed: Connected[]; errors: RefreshError[] } | undefined> {
-		const refreshed = this.all().filter(({ stale }) => stale);
-		if (refreshed.length === 0) {
+		const stale = this.all().filter((server) => server.stale);
+		if (stale.length === 0) {
 			return undefined;
 		}
 		const errors: RefreshError[] = [];
-		for (const server of refreshed) {
-			server.stale = false;
-			try {
-				await server.client.refreshSurface(signal);
-			} catch (error) {
-				errors.push({ key: server.config.key, message: errorMessage(error) });
+		for (const server of stale) {
+			const failure = await this.#reread(server, signal);
+			if (failure !== undefined) {
+				errors.push({ key: server.config.key, message: failure });
 			}
 		}
-		return { refreshed, errors };
+		// A reconnect replaces a server's entry, so the entries read above may hold closed clients.
+		const keys = new Set(stale.map(({ config }) => config.key));
+		return { refreshed: this.all().filter(({ config }) => keys.has(config.key)), errors };
+	}
+
+	/**
+	 * Re-reads one server's surface. A server that requires a reconnect gets one attempt, and keeps its previous
+	 * client until the new one has connected, so a failed attempt leaves it as it was.
+	 *
+	 * @param server - The server's current entry.
+	 * @param signal - Aborts the read and the reconnect.
+	 * @returns Why the surface could not be read, or `undefined` when it was.
+	 */
+	async #reread(server: Connected, signal: AbortSignal): Promise<string | undefined> {
+		server.stale = false;
+		try {
+			await server.client.refreshSurface(signal);
+			return undefined;
+		} catch (error) {
+			if (!(error instanceof ReconnectRequiredError)) {
+				return errorMessage(error);
+			}
+		}
+		try {
+			this.#servers.set(server.config.key, await this.#open(server.config, signal));
+		} catch (error) {
+			return `reconnecting failed: ${errorMessage(error)}`;
+		}
+		try {
+			await server.client.close();
+		} catch {
+			// The new client is in place, so the old one failing to close changes nothing for the conversation.
+		}
+		return undefined;
 	}
 
 	/** Each server's key, trust and latest surface snapshot, for the registry and the model surface. */

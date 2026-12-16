@@ -562,6 +562,101 @@ suite('McpHost', () => {
 					assert.equal(done.reason, 'answered');
 				});
 			}));
+
+		test('a server that fails to reconnect at the start of a run is reconnected by the next run', () =>
+			withServer({}, async (growing) => {
+				growing.state.prompts = false;
+				const harness = createHarness(growing, [say('ok')]);
+				await withHost(harness, async (host) => {
+					growing.state.prompts = true;
+					growing.state.failMethod = 'tools/list';
+					const failed = await host.run({ message: 'one' });
+					assert.equal(failed.reason, 'surface_error');
+					assert.match(failed.detail ?? '', /^test: reconnecting failed: /);
+
+					growing.state.failMethod = undefined;
+					const done = await host.run({ message: 'two' });
+					assert.equal(done.reason, 'answered');
+				});
+			}));
+
+		test('a server that now advertises a new list between turns is reconnected, and the next turn has its tools', () =>
+			withServer({}, async (growing) => {
+				growing.state.prompts = false;
+				const harness = createHarness(growing, [calls(call(name('lookup'), { id: '1' })), say('ok')], {
+					servers: [
+						{ key: 'test', trusted: true, connection: { url: growing.url }, changeNotifications: true },
+					],
+					approvalPolicy: () => 'ask',
+				});
+				harness.on((event, host) => {
+					if (event.type === 'approval_required') {
+						growing.state.prompts = true;
+						growing.state.extraTools.push('added');
+						// The listen stream is open by now; the SDK debounces changes for 300 ms.
+						growing.notify.toolsChanged();
+						setTimeout(() => host.respond(event.id, { approve: true }), 600);
+					}
+				});
+				await withHost(harness, async (host) => {
+					const closes = mock.method(McpClient.prototype, 'close');
+					try {
+						const done = await host.run({ message: 'go' });
+						assert.equal(done.reason, 'answered');
+						assert.equal(closes.mock.callCount(), 1, 'the client the reconnect replaced is closed');
+					} finally {
+						closes.mock.restore();
+					}
+					const [started] = harness.of('run_started');
+					const [changed] = harness.of('tools_changed');
+					assert.deepEqual(changed?.errors, []);
+					assert.notEqual(
+						changed?.servers[0]?.hash,
+						started?.servers[0]?.hash,
+						"the reconnected client's surface",
+					);
+					const second = harness.provider.requests[1]?.tools.map(({ name }) => name) ?? [];
+					assert.ok(second.includes(name('added')));
+				});
+			}));
+
+		test('a server that fails to reconnect between turns keeps its previous client and tools', () =>
+			withServer({}, async (growing) => {
+				growing.state.prompts = false;
+				const harness = createHarness(
+					growing,
+					[calls(call(name('lookup'), { id: '1' })), calls(call(name('lookup'), { id: '2' })), say('ok')],
+					{
+						servers: [
+							{ key: 'test', trusted: true, connection: { url: growing.url }, changeNotifications: true },
+						],
+						approvalPolicy: () => 'ask',
+					},
+				);
+				harness.on((event, host) => {
+					if (event.type !== 'approval_required') {
+						return;
+					}
+					if (harness.of('approval_required').length > 1) {
+						host.respond(event.id, { approve: true });
+						return;
+					}
+					growing.state.prompts = true;
+					growing.state.failMethod = 'tools/list';
+					growing.notify.toolsChanged();
+					setTimeout(() => host.respond(event.id, { approve: true }), 600);
+				});
+				await withHost(harness, async (host) => {
+					const done = await host.run({ message: 'go' });
+					assert.equal(done.reason, 'answered');
+					const [changed] = harness.of('tools_changed');
+					assert.match(changed?.errors[0]?.message ?? '', /^reconnecting failed: /);
+					assert.deepEqual(
+						outputs(host.state().items).map(({ output }) => output),
+						['found 1', 'found 2'],
+					);
+				});
+			}));
 	});
 
 	suite('prompts', () => {

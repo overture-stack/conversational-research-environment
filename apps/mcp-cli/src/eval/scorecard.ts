@@ -7,7 +7,7 @@ import { isAbsolute, resolve } from 'node:path';
 
 import { z } from 'zod';
 
-import { dimensionValues } from './compare.js';
+import { dimensionValues, testbedHashFor } from './compare.js';
 import { canonicalJson } from './hash.js';
 import { NOT_RECORDED } from './machine.js';
 import { runPerformance, type RunPerformance } from './performanceSummary.js';
@@ -148,8 +148,9 @@ const flatten = (prefix: string, value: Record<string, unknown>): [string, strin
 
 /** The fields besides the model that differ between the runs. */
 export const heldFixedDifferences = (manifests: readonly Record<string, unknown>[]): Scorecard['differences'] => {
+	const testbedHash = testbedHashFor(manifests);
 	const perRun = manifests.map((manifest) => {
-		const values = dimensionValues(manifest);
+		const values = dimensionValues(manifest, testbedHash);
 		return new Map(HELD_FIXED.flatMap((dimension) => flatten(dimension, values[dimension])));
 	});
 	const fields = [...new Set(perRun.flatMap((values) => [...values.keys()]))];

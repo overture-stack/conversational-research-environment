@@ -7,6 +7,7 @@ import { basename, resolve } from 'node:path';
 
 import { canonicalJson } from './hash.js';
 import { type CaseSummary, type Rate, type RunSummary } from './summary.js';
+import { SERVER_IMAGE } from './testbed.js';
 
 export const COMPARE_VERSION = 1;
 
@@ -53,10 +54,30 @@ const at = (value: unknown, ...path: string[]): unknown =>
 	path.reduce<unknown>((inner, key) => (isRecord(inner) ? inner[key] : undefined), value);
 
 /**
+ * Which hash identifies the test bed across a set of runs. The MCP server's image belongs to the server, so the test
+ * bed is identified without it; runs recorded before that hash existed only have the whole snapshot's, which then
+ * stands for all of them, server image included.
+ */
+export type TestbedHash = 'withoutServerImageSha256' | 'snapshotSha256';
+
+/** The test-bed hash every one of the manifests records. */
+export const testbedHashFor = (manifests: readonly Manifest[]): TestbedHash =>
+	manifests.every(
+		(manifest) => typeof at(manifest, 'fingerprint', 'testbed', 'withoutServerImageSha256') === 'string',
+	)
+		? 'withoutServerImageSha256'
+		: 'snapshotSha256';
+
+/**
  * Each dimension's identifying values, from a manifest of either version. Version 1 manifests predate the host and
  * test-bed fields: their system prompt was always sent, and their test bed is not recorded.
+ *
+ * @param testbedHash - The test-bed hash to read; from `testbedHashFor` when comparing runs.
  */
-export const dimensionValues = (manifest: Manifest): Record<Dimension, Record<string, unknown>> => {
+export const dimensionValues = (
+	manifest: Manifest,
+	testbedHash: TestbedHash = testbedHashFor([manifest]),
+): Record<Dimension, Record<string, unknown>> => {
 	const version = (at(manifest, 'manifestVersion') as number | undefined) ?? 1;
 	const systemPrompt = at(manifest, 'host', 'systemPrompt') ?? at(manifest, 'systemPrompt');
 	return {
@@ -65,6 +86,8 @@ export const dimensionValues = (manifest: Manifest): Record<Dimension, Record<st
 				at(manifest, 'fingerprint', 'server', 'surfaceHash') ?? at(manifest, 'mcp', 'surfaceHash') ?? null,
 			version:
 				at(manifest, 'fingerprint', 'server', 'version') ?? at(manifest, 'mcp', 'server', 'version') ?? null,
+			// The build: the server reports only 0.0.0-dev, so its image, from the test bed's record, tells builds apart.
+			image: at(manifest, 'fingerprint', 'testbed', 'images', SERVER_IMAGE) ?? null,
 		},
 		host: {
 			instructions: at(manifest, 'host', 'instructions') ?? (version === 1 ? 'on' : null),
@@ -84,7 +107,7 @@ export const dimensionValues = (manifest: Manifest): Record<Dimension, Record<st
 			sampling: at(manifest, 'model', 'sampling') ?? null,
 		},
 		caseSet: { hash: at(manifest, 'caseSet', 'hash') ?? null },
-		testbed: { snapshotSha256: at(manifest, 'fingerprint', 'testbed', 'snapshotSha256') ?? null },
+		testbed: { [testbedHash]: at(manifest, 'fingerprint', 'testbed', testbedHash) ?? null },
 	};
 };
 
@@ -101,7 +124,7 @@ export type DimensionDiff = {
 const IDENTIFYING: Partial<Record<Dimension, string[]>> = {
 	server: ['surfaceHash'],
 	caseSet: ['hash'],
-	testbed: ['snapshotSha256'],
+	testbed: ['withoutServerImageSha256', 'snapshotSha256'],
 };
 
 /**
@@ -109,15 +132,16 @@ const IDENTIFYING: Partial<Record<Dimension, string[]>> = {
  * difference; an identifying value neither records is listed as unrecorded.
  */
 export const diffManifests = (a: Manifest, b: Manifest): DimensionDiff[] => {
-	const left = dimensionValues(a);
-	const right = dimensionValues(b);
+	const testbedHash = testbedHashFor([a, b]);
+	const left = dimensionValues(a, testbedHash);
+	const right = dimensionValues(b, testbedHash);
 	return DIMENSIONS.map((dimension) => ({
 		dimension,
 		differs: canonicalJson(left[dimension]) !== canonicalJson(right[dimension]),
 		a: left[dimension],
 		b: right[dimension],
 		unrecorded: (IDENTIFYING[dimension] ?? []).filter(
-			(key) => left[dimension][key] === null && right[dimension][key] === null,
+			(key) => key in left[dimension] && left[dimension][key] === null && right[dimension][key] === null,
 		),
 	}));
 };
@@ -257,6 +281,18 @@ export const compareRuns = (a: RunFolder, b: RunFolder): Comparison => {
 		warnings.push(
 			`THE RUNS DIFFER IN ${differing.length} DIMENSIONS (${differing.map(({ dimension }) => dimension).join(', ')}). ` +
 				'A difference between them cannot be attributed to any one change.',
+		);
+	}
+	const server = dimensions.find(({ dimension }) => dimension === 'server');
+	if (
+		server &&
+		canonicalJson(server.a.image) !== canonicalJson(server.b.image) &&
+		testbedHashFor([a.manifest, b.manifest]) === 'snapshotSha256'
+	) {
+		const older = [a, b].filter((run) => testbedHashFor([run.manifest]) === 'snapshotSha256');
+		warnings.push(
+			`Run ${older.map(({ id }) => id).join(' and ')} predates the test-bed hash without the MCP server image, so ` +
+				'the server build also shows as a test-bed difference. Rerun the baseline to tell them apart.',
 		);
 	}
 	for (const { dimension, unrecorded } of dimensions) {

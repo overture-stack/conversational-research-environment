@@ -694,6 +694,10 @@ Each item states the question, a recommendation, why, and the exact choice left 
     - **Recommended:** when the configured endpoint is an Ollama server, use its native API only to read the loaded context window (`/api/ps`) and the model's digest (`/api/tags`), and keep every model call on the one Chat Completions provider.
     - **Why:** the person may configure any OpenAI-compatible endpoint ([§2.2](#llm-provider-interface)), so host-core manages the window itself whatever the server, and a native provider would be a second adapter to keep in step for Ollama alone. Phase 0 already worked this way: model calls through `/v1`, and the loaded window read from `/api/ps`.
     - **Team decision:** whether to add a native Ollama provider, which sets the window per request, if the [Context window](#context-window) workarounds prove costly while Phase 2 builds them.
+10. **TLS-inspecting proxies.** With `net.fetch`, the app trusts the computer's certificates ([fetch-option.md](fetch-option.md)), so an institution's TLS-inspecting proxy can read the conversation, the person's bearer tokens and controlled data. Node's `fetch` refuses such a proxy, but only because it doesn't trust the computer's certificates.
+    - **Recommended:** settle it with the deployments' data-access agreements before any release claims support for controlled data. Until then, the app trusts what the computer trusts.
+    - **Why:** whether a third party may decrypt that traffic is for those agreements to say. A person can't see the decryption, and refusing every inspecting proxy would break the app on the networks `net.fetch` was chosen for.
+    - **Team decision:** whether connections to servers holding controlled data may pass through a TLS-inspecting proxy, and if not, whether the app refuses them or warns the person.
 
 ---
 

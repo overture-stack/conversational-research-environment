@@ -395,7 +395,7 @@ No experiment used a self-signed HTTPS server, so the certificate path is unmeas
 ## 12. Open questions
 
 1. **Redirects to MCP servers.** Same-origin following is only the SDK's default, not a recorded decision. B drops it until C lands. Recommendation: keep it as the long-term behaviour, as the SDK's chosen safe one, which C restores.
-2. **TLS-inspecting proxies.** Trusting the system's certificates lets an institution's inspection proxy read controlled data. [mcp-host-plan.md](mcp-host-plan.md) holds back any claim of controlled-data support until its open questions are settled, and has no entry on this. Recommendation: add it to the plan's open questions for the team, rather than settle it here.
+2. **TLS-inspecting proxies.** Trusting the system's certificates lets an institution's inspection proxy read controlled data. The plan asks this as [question 10](mcp-host-plan.md#5-open-questions), under its hold on claiming controlled-data support.
 3. **The Electron check script.** Whether it joins the pre-PR checks, or runs only on an Electron upgrade or a change to the app's function.
 4. **An upstream report to Electron**, that `net.fetch` rejects in manual mode where Node's `fetch` returns the 3xx. Worth filing, but a standard-conforming fix gives no target, so it doesn't change this decision.
 

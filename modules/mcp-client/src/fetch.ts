@@ -29,8 +29,11 @@ const LF = 0x0a;
 /** The default for `maxResponseBytes`: 128 MiB. */
 export const DEFAULT_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
 
-/** The largest `maxResponseBytes` a client accepts: 256 MiB, so one response stays within the app's memory. */
-export const MAX_RESPONSE_BYTES_CEILING = 256 * 1024 * 1024;
+/**
+ * The largest `maxResponseBytes` a client accepts: 128 MiB, the default. At that size, a response of the costliest
+ * shape measured, an array of empty objects, stays within the app's memory.
+ */
+export const MAX_RESPONSE_BYTES_CEILING = 128 * 1024 * 1024;
 
 /**
  * The request header carrying a request's correlation id, which ties it to the client operation sending it. Removed

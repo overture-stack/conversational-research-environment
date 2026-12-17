@@ -189,20 +189,23 @@ So one server's slow check delays the others without using up their time, and en
 
 **The worker is loaded from a string.** `scripts/buildValidationWorker.js` bundles `outputValidationWorker.ts` with the SDK's validator into one script, written into `src/generated/` as a string with the SDK version it was built from. A file loaded by path wouldn't survive an app's bundling or asar packaging, and the module reads no files. The worker starts with `execArgv: []`, so this process's flags never reach it. Upgrading the SDK means rebuilding and releasing this module: `validationWorker.test.ts` fails when the versions differ.
 
-**The defaults are measured under Electron**, by `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs`, since Node doesn't count a result copied into a worker against its heap. For that reason the app's Electron check, not a module test, confirms the heap default. Under Electron 45.3.4, with Arranger-shaped results of 32 to 128 million characters of JSON:
+**The defaults are measured under Electron**, by `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs`, since Node doesn't count a result copied into a worker against its heap. For that reason the app's Electron check, not a module test, confirms the heap default. Under Electron 45.3.4, with results of 32 and 64 million characters of JSON:
 
 | Results                                       | Heap per million characters | Slowest check from a cold start |
 | --------------------------------------------- | --------------------------- | ------------------------------- |
-| Long values, nested hits and buckets in ASCII | 2.0 to 2.3 MB               | 139 ms                          |
-| The same in CJK                               | 3.6 to 4.1 MB               | 208 ms                          |
-| Many tiny objects, ASCII and CJK              | 3.4 to 5.2 MB               | 552 ms                          |
+| Long values, nested hits and buckets in ASCII | 2.0 to 2.3 MB               | 126 ms                          |
+| The same in CJK                               | 3.7 to 4.1 MB               | 169 ms                          |
+| Many tiny objects, ASCII and CJK              | 3.4 to 5.2 MB               | 348 ms                          |
+| Empty arrays, which any server can send       | 6.0 to 6.6 MB               | 1,475 ms                        |
+| Empty objects, which any server can send      | 10.1 to 10.9 MB             | 1,927 ms                        |
 
-- **Heap:** a result is estimated to need 12 MB plus 5.3 MB per million characters, and is sent only if the heap is twice that. The default heap gives that room to the largest result `maxResponseBytes` allows, taking its structured content as half the response: 736 MB at 128 MiB, capped at 1 GB.
-- **Time:** 6 s, about ten times the slowest check, for slower machines and load.
+- **Heap:** a result is estimated to need 12 MB, plus 4.1 MB per million characters, plus 21 MB per million objects and arrays, counted by their opening brackets. It is sent only if the heap is twice that. Every shape measured needs at most its estimate, so each gets at least twice the room it needs.
+- **The default heap** gives that room to the largest Arranger-shaped result `maxResponseBytes` allows: structured content of half the response, with one object per 8 characters. It is capped at 736 MB, which it reaches from about 101 MiB. A result denser in objects can be checked only at a smaller size: empty objects up to about 32 million characters.
+- **Time:** 6 s, to allow for slower machines and load. That is about six times the slowest check of a result the default heap admits: 917 ms, for 32 million characters of empty objects.
 
-**Why the margin.** Electron 45.3.4 aborted the whole process, not just the worker, when a large result ran out of heap just under its need: at 130 and 135 MB for 64 MiB of long-value JSON. At 110, 120 and 140 MB, and at every heap under Node, only the worker ended, as it did for a hostile schema at every heap. Moving checks into a separate process is tracked in `.dev/tech-debt.md`.
+**Why the margin.** Electron 45.3.4 aborted the whole process, not just the worker, when a large result ran out of heap just under its need: at 130 and 135 MB for 64 MiB of long-value JSON. At 110, 120 and 140 MB, and at every heap under Node, only the worker ended, as it did for a hostile schema at every heap. Empty objects aborted it the same way: at 645, 677 and 693 MB for 64 million characters, which need 697 MB. Moving checks into a separate process is tracked in `.dev/tech-debt.md`.
 
-**Memory budget**, assuming one host per process: one call's main-process peak plus the worker is about 0.5 GB plus 736 MB at the defaults, and 1.1 GB plus 1 GB at the ceilings, both well under the 4 GB region.
+**Memory budget**, assuming one host per process: one call's main-process peak plus the worker is about 0.5 GB plus 736 MB for an Arranger-shaped response. For a 128 MiB response of empty objects, which holds about 11.2 MB of heap per MiB once parsed, it is about 1.6 GB plus 736 MB. Both are well under the 4 GB region, and the defaults are also the ceilings.
 
 **Tested in** `validationWorker.test.ts` (time and heap limits, refusing a result too large to check, the queue, schemas kept apart, aborts, closing, replacing the worker, the worker's options and SDK version) and `client.test.ts` (a slow check ending as `output_invalid`, a caller's abort during a check).
 

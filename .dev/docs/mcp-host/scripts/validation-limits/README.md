@@ -2,11 +2,11 @@
 
 The scripts behind `mcp-client`'s defaults for `outputValidationMaxHeapMb` and `outputValidationTimeoutMs`, recorded in [`mcp-client`'s architecture](../../../../../modules/mcp-client/docs/architecture.md). They run under Electron, which counts a result sent to a worker against the worker's heap where Node doesn't. Rerun them at each Electron or SDK upgrade.
 
-| Script        | What it does                                                                                                                                              |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `measure.cjs` | For each result shape at three sizes, finds the smallest heap that validates it and times a check from a cold start. Prints one JSON line per measurement |
-| `probe.cjs`   | One check in its own Electron process, since running out of heap can abort the whole process                                                              |
-| `shapes.cjs`  | Arranger-shaped `execute_query` results, in ASCII and CJK, and Arranger's output schema                                                                   |
+| Script        | What it does                                                                                                                                                                                         |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `measure.cjs` | For each result shape at two sizes, finds the smallest heap that validates it, compares that with `mcp-client`'s estimate, and times a check from a cold start. Prints one JSON line per measurement |
+| `probe.cjs`   | One check in its own Electron process, since running out of heap can abort the whole process                                                                                                         |
+| `shapes.cjs`  | Result shapes: Arranger's `execute_query` results in ASCII and CJK, and arrays of empty objects or empty arrays, which any server can send. Also Arranger's output schema                            |
 
 ## Running them
 

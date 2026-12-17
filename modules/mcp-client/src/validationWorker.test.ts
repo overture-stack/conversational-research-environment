@@ -160,6 +160,16 @@ suite('ValidationWorker', () => {
 		assert.equal(fitsHeap(content, 64), false);
 	});
 
+	test('charges a result for its objects as well as its characters', () => {
+		const characters = 3_000_000;
+		const longValue = JSON.stringify({ padding: 'x'.repeat(characters) });
+		const emptyObjects = JSON.stringify({ items: Array.from({ length: characters / 3 }, () => ({})) });
+
+		assert.ok(Math.abs(emptyObjects.length - longValue.length) < 16, 'the two are the same length');
+		assert.ok(fitsHeap(longValue, 64));
+		assert.equal(fitsHeap(emptyObjects, 64), false);
+	});
+
 	test('ends a check past its time limit, naming the limit', async () => {
 		const worker = workerFor({ slow: BACKTRACKING_SCHEMA });
 

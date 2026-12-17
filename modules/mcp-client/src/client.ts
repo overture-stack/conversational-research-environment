@@ -83,8 +83,8 @@ export type McpClientOptions = {
 	 * Past it, the read is refused with `ResponseTooLargeError`, the request is aborted, and the operation it belongs
 	 * to ends at once: a call reports `kind: 'response_too_large'`, and `connect` or
 	 * {@link McpClient.refreshSurface} throws the error. A whole number of bytes from 1 to
-	 * `MAX_RESPONSE_BYTES_CEILING` (256 MiB), or `connect` throws a `RangeError`. A larger response can't be received
-	 * at all: it needs a narrower request.
+	 * `MAX_RESPONSE_BYTES_CEILING` (128 MiB, the default), or `connect` throws a `RangeError`. A larger response can't
+	 * be received at all: it needs a narrower request.
 	 *
 	 * @defaultValue `DEFAULT_MAX_RESPONSE_BYTES` (128 MiB)
 	 */
@@ -130,7 +130,7 @@ export type McpClientOptions = {
 	outputValidationTimeoutMs?: number;
 	/**
 	 * The heap, in MB, the validation worker needs to check this client's results. A result that runs it out of memory
-	 * is `output_invalid`. A whole number from 1 to `MAX_OUTPUT_VALIDATION_HEAP_MB` (1024), or `connect` throws a
+	 * is `output_invalid`. A whole number from 1 to `MAX_OUTPUT_VALIDATION_HEAP_MB` (736), or `connect` throws a
 	 * `RangeError`.
 	 *
 	 * @remarks

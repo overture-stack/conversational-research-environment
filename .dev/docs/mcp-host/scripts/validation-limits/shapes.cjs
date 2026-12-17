@@ -64,7 +64,7 @@ const SHAPES = {
 			},
 		},
 	}),
-	// 1,000 hits, each with an array field of `n` tiny objects: the costliest heap per character of JSON.
+	// 1,000 hits, each with an array field of `n` tiny objects: the densest Arranger-shaped result.
 	tiny: (script, n) => ({
 		...envelope,
 		hits: Array.from({ length: 1000 }, (_, hit) => ({
@@ -72,7 +72,14 @@ const SHAPES = {
 			id: hit,
 		})),
 	}),
+	// `n` empty objects, one every 3 characters, which any server can send: the costliest heap per character measured.
+	empty: (_script, n) => ({ ...envelope, hits: Array.from({ length: n }, () => ({})) }),
+	// `n` empty arrays, also one every 3 characters.
+	arrays: (_script, n) => ({ ...envelope, aggregations: { values: Array.from({ length: n }, () => []) } }),
 };
+
+/** Shapes with no text, which measure the same in either script. */
+const ASCII_ONLY = new Set(['empty', 'arrays']);
 
 const characters = (value) => JSON.stringify(value).length;
 
@@ -84,4 +91,16 @@ const resultOf = (shape, script, target) => {
 	return SHAPES[shape](script, Math.max(1, Math.round(small + (target - atSmall) / perN)));
 };
 
-module.exports = { resultOf, SCHEMA, SHAPES };
+/** The objects and arrays in a JSON text, counted as `mcp-client`'s estimate counts them. */
+const containersIn = (json) => {
+	let containers = 0;
+	for (let index = 0; index < json.length; index++) {
+		const code = json.charCodeAt(index);
+		if (code === 0x7b || code === 0x5b) {
+			containers++;
+		}
+	}
+	return containers;
+};
+
+module.exports = { ASCII_ONLY, containersIn, resultOf, SCHEMA, SHAPES };

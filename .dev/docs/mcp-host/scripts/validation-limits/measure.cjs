@@ -1,6 +1,8 @@
 // Measures what `mcp-client`'s output validation worker needs inside Electron's main process: the smallest heap that
-// validates each Arranger-shaped result, and how long a check takes from a cold start. Electron counts a result copied
-// into a worker against that worker's heap, where Node doesn't, so only a run under Electron sets the defaults.
+// validates each result shape, and how long a check takes from a cold start. Electron counts a result copied into a
+// worker against that worker's heap, where Node doesn't, so only a run under Electron sets the defaults. Each line
+// gives `estimateOverNeed`, `mcp-client`'s estimate over the heap measured. Under 1, the estimate no longer covers that
+// shape, and its results no longer get twice the heap they need.
 //
 // Each probe runs `probe.cjs` in an Electron process of its own, since a worker that runs out of heap with a large
 // result just under its limit can abort the whole process. `-ApplePersistenceIgnoreState YES` keeps macOS from asking,
@@ -9,11 +11,34 @@
 // Usage, from the repository's root, after `npm run build`:
 //   node .dev/docs/mcp-host/scripts/validation-limits/measure.cjs
 const { spawnSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
 const path = require('node:path');
 
 const electron = require('electron');
 
-const { SHAPES } = require('./shapes.cjs');
+const { ASCII_ONLY, SHAPES } = require('./shapes.cjs');
+
+// The estimate's coefficients, read from `mcp-client`'s source so this script can't drift from it.
+const workerSource = readFileSync(
+	path.join(__dirname, '..', '..', '..', '..', '..', 'modules', 'mcp-client', 'src', 'validationWorker.ts'),
+	'utf8',
+);
+/** One of the estimate's coefficients, by the name of its constant. */
+const coefficient = (name) => {
+	const match = workerSource.match(new RegExp(`const ${name} = ([\\d.]+);`));
+	if (!match) {
+		throw new Error(`${name} not found in validationWorker.ts`);
+	}
+	return Number(match[1]);
+};
+const [base, perMillionCharacters, perMillionContainers] = [
+	'BASE_HEAP_MB',
+	'HEAP_MB_PER_MILLION_CHARACTERS',
+	'HEAP_MB_PER_MILLION_CONTAINERS',
+].map(coefficient);
+/** `mcp-client`'s estimate of the heap a result needs, in MB, before its margin. */
+const estimateMb = (characters, containers) =>
+	base + (perMillionCharacters * characters) / 1_000_000 + (perMillionContainers * containers) / 1_000_000;
 
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -62,11 +87,11 @@ const smallestHeapMb = (shape, script, characters) => {
 
 const print = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
 print({ electron: spawnSync(electron, ['--version'], { encoding: 'utf8', env }).stdout.trim() });
-// Characters of structured content: about half of 64, 128 and 256 MiB responses, since a result carries its content
-// as text too.
-for (const megaCharacters of [32, 64, 128]) {
+// Characters of structured content: about half of 64 and 128 MiB responses, since a result carries its content as
+// text too. 128 MiB is the largest response a client accepts.
+for (const megaCharacters of [32, 64]) {
 	for (const shape of Object.keys(SHAPES)) {
-		for (const script of ['ascii', 'cjk']) {
+		for (const script of ASCII_ONLY.has(shape) ? ['ascii'] : ['ascii', 'cjk']) {
 			const characters = megaCharacters * 1_000_000;
 			const { heapMb, aborted } = smallestHeapMb(shape, script, characters);
 			const cold = probe(shape, script, characters, heapMb * 2);
@@ -74,8 +99,10 @@ for (const megaCharacters of [32, 64, 128]) {
 				shape,
 				script,
 				megaCharacters: Number((cold.characters / 1_000_000).toFixed(1)),
+				megaContainers: Number((cold.containers / 1_000_000).toFixed(2)),
 				heapMb,
 				heapMbPerMillionCharacters: Number((heapMb / (cold.characters / 1_000_000)).toFixed(2)),
+				estimateOverNeed: Number((estimateMb(cold.characters, cold.containers) / heapMb).toFixed(2)),
 				abortedAtHeapMb: aborted,
 				coldCheckMs: cold.ms,
 				coldCheck: cold.outcome,

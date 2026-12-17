@@ -10,24 +10,33 @@ import { OUTPUT_VALIDATION_WORKER_SOURCE } from './generated/outputValidationWor
 import { type NamedSchema, type WorkerReply, type WorkerRequest } from './validationProtocol.js';
 
 /**
- * How long one check may take, by default: start-up and compiling included, sending the result not. About ten times
- * the slowest check measured from a cold start, for slower machines and load.
+ * How long one check may take, by default: start-up and compiling included, sending the result not. About six times
+ * the slowest cold-start check measured for a result the default heap admits, to allow for slower machines and load.
  */
 export const DEFAULT_OUTPUT_VALIDATION_TIMEOUT_MS = 6_000;
 
-/** The largest heap the worker may have, in MB, so it and the main process stay within their shared region. */
-export const MAX_OUTPUT_VALIDATION_HEAP_MB = 1024;
+/**
+ * The largest heap the worker may have, in MB, so that it and the main process fit their shared region even with a
+ * response of the costliest shape measured.
+ */
+export const MAX_OUTPUT_VALIDATION_HEAP_MB = 736;
 
-// Measured under Electron 45.3.4 by `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs`, with Arranger-shaped
-// results of 32 to 128 million characters: 7 to 10 MB besides the result, and 2.0 to 2.3 MB per million characters
-// for ASCII, 3.6 to 4.1 for CJK, and up to 5.2 for many tiny objects in CJK. The slowest check from a cold start took
-// 552 ms.
+// The estimate charges a result for its characters and, separately, for its objects and arrays: an array of empty
+// objects needs about five times the heap per character of Arranger's long values. The coefficients were measured
+// under Electron 45.3.4 by `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs`, which prints each shape's need
+// beside this estimate.
 
 /** The worker's heap besides the result it checks, in MB. */
 const BASE_HEAP_MB = 12;
 
-/** The worker's heap per million characters of a result's JSON, in MB, for the costliest shape measured. */
-const HEAP_MB_PER_MILLION_CHARACTERS = 5.3;
+/** The worker's heap per million characters of a result's JSON, in MB, for CJK, the costliest characters measured. */
+const HEAP_MB_PER_MILLION_CHARACTERS = 4.1;
+
+/** The worker's heap per million objects and arrays in a result, in MB, in addition to their characters. */
+const HEAP_MB_PER_MILLION_CONTAINERS = 21;
+
+/** Objects and arrays per character in the densest Arranger-shaped result measured, used to size a client's heap. */
+const ARRANGER_CONTAINERS_PER_CHARACTER = 1 / 8;
 
 /**
  * How much more heap a result is given than it is estimated to need. Under Electron, a worker that runs out of heap
@@ -36,30 +45,57 @@ const HEAP_MB_PER_MILLION_CHARACTERS = 5.3;
  */
 const HEAP_MARGIN = 2;
 
-/** The heap, in MB, a result of `characters` characters of JSON is given. */
-const heapMbFor = (characters: number): number =>
-	HEAP_MARGIN * (BASE_HEAP_MB + (HEAP_MB_PER_MILLION_CHARACTERS * characters) / 1_000_000);
+const OPEN_BRACE = 0x7b;
+const OPEN_BRACKET = 0x5b;
+
+/** The heap, in MB, given to a result of `characters` characters of JSON that holds `containers` objects and arrays. */
+const heapMbFor = (characters: number, containers: number): number =>
+	HEAP_MARGIN *
+	(BASE_HEAP_MB +
+		(HEAP_MB_PER_MILLION_CHARACTERS * characters) / 1_000_000 +
+		(HEAP_MB_PER_MILLION_CONTAINERS * containers) / 1_000_000);
 
 /**
- * Whether a result's JSON can be checked within a heap, with the margin that keeps it away from the limit.
+ * Counts the objects and arrays in a JSON text by their opening brackets. A bracket inside a string counts too, which
+ * only ever overestimates the heap a result needs.
+ */
+const containersIn = (json: string): number => {
+	let containers = 0;
+	for (let index = 0; index < json.length; index++) {
+		const code = json.charCodeAt(index);
+		if (code === OPEN_BRACE || code === OPEN_BRACKET) {
+			containers++;
+		}
+	}
+	return containers;
+};
+
+/**
+ * Whether a result's JSON can be checked within a heap, with twice the room its characters and its objects and arrays
+ * are estimated to need.
  *
  * @param json - The result, as JSON.
  * @param heapMb - The worker's heap limit, in MB.
  * @returns `false` for a result to refuse rather than send.
  */
-export const fitsHeap = (json: string, heapMb: number): boolean => heapMbFor(json.length) <= heapMb;
+export const fitsHeap = (json: string, heapMb: number): boolean => heapMbFor(json.length, containersIn(json)) <= heapMb;
 
 /**
- * The heap the worker needs to check the largest result a client can receive, up to
- * {@link MAX_OUTPUT_VALIDATION_HEAP_MB}: structured content of half the response, since a result carries its content as
- * text too. Past about 180 MiB of response, the largest results of the costliest shapes don't fit the ceiling, and
- * are refused as too large to check.
+ * The heap the worker needs to check the largest Arranger-shaped result a client can receive, up to
+ * {@link MAX_OUTPUT_VALIDATION_HEAP_MB}. It takes the result's structured content as half the response, since a result
+ * carries its content as text too. A result denser in objects than Arranger's fits only at a smaller size, and is
+ * refused as too large to check beyond it.
  *
  * @param maxResponseBytes - The client's response limit.
  * @returns The heap, in MB.
  */
-export const outputValidationHeapMbFor = (maxResponseBytes: number): number =>
-	Math.min(MAX_OUTPUT_VALIDATION_HEAP_MB, Math.ceil(heapMbFor(maxResponseBytes / 2)));
+export const outputValidationHeapMbFor = (maxResponseBytes: number): number => {
+	const characters = maxResponseBytes / 2;
+	return Math.min(
+		MAX_OUTPUT_VALIDATION_HEAP_MB,
+		Math.ceil(heapMbFor(characters, characters * ARRANGER_CONTAINERS_PER_CHARACTER)),
+	);
+};
 
 /**
  * How the worker is started: from its script as a string, with none of this process's flags, such as

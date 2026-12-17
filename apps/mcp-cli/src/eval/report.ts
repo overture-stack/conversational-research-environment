@@ -88,6 +88,16 @@ export type FailureRow = {
 	record: string;
 };
 
+/** Where the run's tokens went, as table rows and sentences. */
+export type TokenBreakdown = {
+	intro: string;
+	rows: { part: string; tokens: string; share: string; largest: string }[];
+	tools: { tool: string; tokens: string; share: string }[];
+	output: string[];
+};
+
+const NO_TOKENS: TokenBreakdown = { intro: '', rows: [], tools: [], output: [] };
+
 export type Report = {
 	reportVersion: typeof REPORT_VERSION;
 	evalRunId: string;
@@ -103,6 +113,7 @@ export type Report = {
 		recorded: boolean;
 		numbers: RunPerformance;
 		fixedCost: string[];
+		tokens: TokenBreakdown;
 		turnTables: TurnTable[];
 		perQuestion: string[];
 		warnings: string[];
@@ -436,6 +447,80 @@ export const largestAtPeak = (perf: PhrasingPerformance): string | undefined => 
 const phrasingLabel = (record: EvalRecord) =>
 	`\`${record.caseId}\` #${record.phrasingIndex}${record.repeat > 1 ? ` r${record.repeat}` : ''}`;
 
+/** A part's share of a total, with "under 1%" for a sliver. */
+const shareOf = (value: number, total: number) =>
+	total === 0 ? '-' : value > 0 && value / total < 0.005 ? 'under 1%' : percent(value / total);
+
+const requestsText = (n: number) => `${n} request${n === 1 ? '' : 's'}`;
+
+const capitalized = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+
+/**
+ * Where the run's tokens went: every request's prompt summed by part, with the largest single item behind each part
+ * where there is one; each tool's definition; and what the model wrote.
+ */
+export const tokenBreakdown = (numbers: RunPerformance, estimated: boolean): TokenBreakdown => {
+	const totals = numbers.tokens;
+	if (!totals) {
+		return NO_TOKENS;
+	}
+	const perTool = Object.entries(numbers.staticSurface?.perTool ?? {}).sort((a, b) => b[1] - a[1]);
+	const largest = (component: ContextComponent): string => {
+		if (component === 'toolDefinitions') {
+			const [top] = perTool;
+			return top ? `\`${top[0]}\`, ${integer(top[1])} per request` : '-';
+		}
+		if (component === 'fieldLists' || component === 'queryResults' || component === 'otherToolResults') {
+			const item = totals.largest[component];
+			if (!item) {
+				return '-';
+			}
+			const noun =
+				component === 'fieldLists' ? 'field list' : component === 'queryResults' ? 'query result' : null;
+			return noun
+				? `the ${item.catalogueId ? `${item.catalogueId} ` : ''}${noun}, ${integer(item.tokens)}`
+				: `\`${item.tool}\`, ${integer(item.tokens)}`;
+		}
+		return '-';
+	};
+	const rows = CONTEXT_COMPONENTS.filter((component) => totals.byComponent[component] > 0)
+		.sort((a, b) => totals.byComponent[b] - totals.byComponent[a])
+		.map((component) => ({
+			part: capitalized(COMPONENT_LABELS[component]),
+			tokens: integer(totals.byComponent[component]),
+			share: shareOf(totals.byComponent[component], totals.total),
+			largest: largest(component),
+		}));
+	const window = numbers.window ?? 0;
+	const tools = perTool.map(([tool, tokens]) => ({
+		tool,
+		tokens: integer(tokens),
+		share: window ? shareOf(tokens, window) : '-',
+	}));
+	const { output } = totals;
+	const sentences: string[] = [];
+	if (perTool.length === 0 && totals.byComponent.toolDefinitions > 0) {
+		sentences.push("Each tool's definition: not recorded, since this run predates it. Rerun to get it.");
+	}
+	if (output.perRequest) {
+		sentences.push(
+			`The model wrote ${integer(output.completionTokens)} tokens over ${requestsText(output.requests)}: a median of ` +
+				`${integer(output.perRequest.median)} per request, at most ${integer(output.perRequest.max)}.` +
+				(output.reasoningTokens === null
+					? " The serving stack reported no separate count for thinking, so thinking can't be told apart from the reply."
+					: ` Of these, ${integer(output.reasoningTokens)} were thinking.`),
+		);
+	}
+	return {
+		intro:
+			`Prompt tokens over the run's ${requestsText(totals.requests)}, by part${estimated ? ' (estimated split)' : ''}. ` +
+			'The tool definitions and instructions are sent with every request, so they count once per request.',
+		rows,
+		tools,
+		output: sentences,
+	};
+};
+
 const performanceSection = (run: RunFolder): Report['performance'] => {
 	const numbers = runPerformance(run.records);
 	const entries = perfEntries(run.records);
@@ -447,6 +532,7 @@ const performanceSection = (run: RunFolder): Report['performance'] => {
 			recorded: false,
 			numbers,
 			fixedCost: [],
+			tokens: NO_TOKENS,
 			turnTables: [],
 			perQuestion: [],
 			warnings: [],
@@ -580,6 +666,7 @@ const performanceSection = (run: RunFolder): Report['performance'] => {
 		recorded: true,
 		numbers,
 		fixedCost,
+		tokens: tokenBreakdown(numbers, estimated),
 		turnTables,
 		perQuestion,
 		warnings,
@@ -844,10 +931,32 @@ export const renderReport = (report: Report): string => {
 		'',
 	];
 	if (performance.recorded) {
+		lines.push('### Fixed cost', '', ...performance.fixedCost.flatMap((sentence) => [sentence, '']));
+		const { tokens } = performance;
+		if (tokens.rows.length > 0) {
+			lines.push(
+				'### Where the tokens went',
+				'',
+				tokens.intro,
+				'',
+				'| Part | Tokens | Share | Largest single item |',
+				'|---|---|---|---|',
+				...tokens.rows.map((row) => `| ${row.part} | ${row.tokens} | ${row.share} | ${row.largest} |`),
+				'',
+			);
+			if (tokens.tools.length > 0) {
+				lines.push(
+					'Tool definitions, per tool, in every request:',
+					'',
+					'| Tool | Tokens | Share of the window |',
+					'|---|---|---|',
+					...tokens.tools.map((row) => `| \`${row.tool}\` | ${row.tokens} | ${row.share} |`),
+					'',
+				);
+			}
+			lines.push(...tokens.output.flatMap((sentence) => [sentence, '']));
+		}
 		lines.push(
-			'### Fixed cost',
-			'',
-			...performance.fixedCost.flatMap((sentence) => [sentence, '']),
 			'### Context per turn',
 			'',
 			"Each bar is the share of the window the request's prompt used; the split gives each part's share of the window.",

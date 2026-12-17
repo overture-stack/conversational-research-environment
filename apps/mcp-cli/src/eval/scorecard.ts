@@ -392,6 +392,18 @@ export const buildScorecard = (
 			),
 		},
 		{
+			key: 'completionTokens',
+			group: 'performance',
+			label: 'Tokens the model wrote per request: median (most)',
+			threshold: 'none: reported',
+			cells: columns.map(({ perf }) => {
+				const perRequest = perf.tokens?.output.perRequest;
+				return reported(
+					perRequest ? `${integer(perRequest.median)} (${integer(perRequest.max)})` : NOT_RECORDED,
+				);
+			}),
+		},
+		{
 			key: 'modelMemory',
 			group: 'performance',
 			label: 'Memory use (model loaded, as the serving stack reports it)',

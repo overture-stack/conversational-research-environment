@@ -11,6 +11,7 @@ import {
 	CONTEXT_COMPONENTS,
 	estimateSplit,
 	measureSplit,
+	perToolTokens,
 	recordingProvider,
 	requestTexts,
 	type ComponentRecord,
@@ -192,6 +193,40 @@ describe('runPerformance', () => {
 		assert.equal(perf.context.peakTokens?.max, 13_000);
 	});
 
+	it('totals where the tokens went: every part, each tool definition, the largest items and the output', async () => {
+		const records = await standardRecords();
+		const perf = runPerformance(records);
+		const tokens = perf.tokens;
+		assert.ok(tokens);
+		// Two phrasings of three requests each, every prompt total shared out across the parts.
+		assert.equal(tokens.requests, 6);
+		assert.equal(tokens.total, 3_000 + 7_000 + 7_600 + 3_000 + 12_500 + 13_000);
+		assert.ok(tokens.byComponent.toolDefinitions > 0 && tokens.byComponent.fieldLists > 0);
+		assert.deepEqual(tokens.largest.fieldLists?.catalogueId, 'donor');
+		assert.equal(tokens.largest.queryResults?.tool, 'execute_query');
+		assert.deepEqual(
+			[tokens.output.requests, tokens.output.completionTokens, tokens.output.reasoningTokens],
+			[6, 600, null],
+		);
+		// Each tool's definition: shares of the first request's tool definition tokens, summing to them.
+		const perTool = perf.staticSurface?.perTool;
+		assert.deepEqual(Object.keys(perTool ?? {}).sort(), ['execute_query', 'get_catalogue_fields']);
+		assert.equal(
+			Object.values(perTool ?? {}).reduce((sum, value) => sum + value, 0),
+			perf.staticSurface?.toolDefinitions,
+		);
+	});
+
+	it('counts each tool definition with a tokenize endpoint, and splits them by characters without one', async () => {
+		const definitions = [
+			{ tool: 'a', text: 'x'.repeat(300) },
+			{ tool: 'b', text: 'x'.repeat(100) },
+		];
+		assert.deepEqual(await perToolTokens(definitions, 80), { a: 60, b: 20 });
+		const counter = { endpoint: 'http://model/tokenize', count: async (text: string) => text.length / 10 };
+		assert.deepEqual(await perToolTokens(definitions, 80, counter), { a: 30, b: 10 });
+	});
+
 	it('marks an overflowed run', async () => {
 		const performance = await threeTurnPerformance();
 		const records = [
@@ -237,6 +272,13 @@ describe('eval report', () => {
 		assert.match(markdown, /\*\*The context split is estimated:\*\*/);
 		assert.match(markdown, /Turn 3 {2}█+░+ +\d+% of 16k — field lists \d+%/);
 		assert.match(markdown, /the donor field list took \d+% of the window on its own/);
+		assert.match(
+			markdown,
+			/### Where the tokens went[\s\S]*\| Tool definitions \| [\d,]+ \| \d+% \| `\w+`, [\d,]+ per request \|/,
+		);
+		assert.match(markdown, /\| Field lists \| [\d,]+ \| \d+% \| the donor field list, [\d,]+ \|/);
+		assert.match(markdown, /\| `get_catalogue_fields` \| [\d,]+ \| \d+% \|/);
+		assert.match(markdown, /The model wrote 600 tokens over 6 requests: a median of 100 per request/);
 		assert.match(markdown, /\*\*Reached 75%\*\*: `unans-drugs` #0/);
 		assert.match(markdown, /Record: records\.jsonl line 5/);
 		assert.match(markdown, /void: parse failure: empty reply/);
@@ -368,6 +410,11 @@ describe('eval scorecard', () => {
 		const peak = scorecard.rows.find(({ key }) => key === 'peakContextShare');
 		assert.equal(peak?.cells[1]?.text, 'not recorded');
 		assert.equal(peak?.cells[0]?.verdict, 'no threshold yet');
+		const written = scorecard.rows.find(({ key }) => key === 'completionTokens');
+		assert.deepEqual(
+			written?.cells.map(({ text: cellText }) => cellText),
+			['100 (100)', 'not recorded'],
+		);
 		const memory = scorecard.rows.find(({ key }) => key === 'modelMemory');
 		assert.equal(memory?.cells[1]?.text, 'not recorded');
 		assert.ok(scorecard.warnings.some((warning) => /machine is not recorded for old/.test(warning)));

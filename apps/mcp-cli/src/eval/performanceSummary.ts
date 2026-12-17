@@ -1,7 +1,8 @@
 // A run's performance across its phrasings, from the records' `performance` (record version 3): time per question,
-// the share of the window used, the fixed cost of every request (`staticSurfaceTokens`, § 3.4), and the questions
-// that came close to the window. Written into the manifest, and read by `eval report` and `eval scorecard`.
-import { type PhrasingPerformance, type SplitMethod } from './performance.js';
+// the share of the window used, the fixed cost of every request (`staticSurfaceTokens`, § 3.4), where the tokens
+// went, and the questions that came close to the window. Written into the manifest, and read by `eval report` and
+// `eval scorecard`.
+import { CONTEXT_COMPONENTS, type ComponentRecord, type PhrasingPerformance, type SplitMethod } from './performance.js';
 import { type EvalRecord } from './record.js';
 
 /** Median, 90th percentile (nearest rank) and range of a list; `null` when it is empty. */
@@ -58,6 +59,30 @@ export type StaticSurface = {
 	/** `staticSurfaceTokens` over the window: § 3.4's `contextFraction`. */
 	fraction: number;
 	method: SplitMethod;
+	/** Each tool's definition in tokens (median over phrasings); `null` for records from before it was recorded. */
+	perTool: Record<string, number> | null;
+};
+
+/** The largest single tool message of a kind, across the run. */
+export type LargestItem = { tool: string; catalogueId?: string; tokens: number };
+
+/** Where a run's tokens went: every request's prompt by part, and what the model wrote. */
+export type TokenTotals = {
+	/** Requests whose prompt was split. */
+	requests: number;
+	/** Each part's tokens, summed over every request: the fixed parts count once per request, as they are sent. */
+	byComponent: ComponentRecord;
+	total: number;
+	/** The largest single tool message behind each tool-result part. */
+	largest: Partial<Record<'fieldLists' | 'queryResults' | 'otherToolResults', LargestItem>>;
+	output: {
+		/** Requests with a completion count. */
+		requests: number;
+		completionTokens: number;
+		perRequest: Spread;
+		/** Thinking tokens, when the serving stack reports them apart; `null` when it reported none. */
+		reasoningTokens: number | null;
+	};
 };
 
 export type RunPerformance = {
@@ -86,9 +111,63 @@ export type RunPerformance = {
 		typicalQuestionTokens: number | null;
 	};
 	staticSurface: StaticSurface | null;
+	tokens: TokenTotals | null;
 	/** Tool messages' tokens, per tool (§ 3.4's `toolResultTokens`). */
 	toolResultTokens: Record<string, { p50: number; max: number; n: number }>;
 	warnings: ContextWarning[];
+};
+
+const resultPart = (tool: string): keyof TokenTotals['largest'] =>
+	tool === 'get_catalogue_fields' ? 'fieldLists' : tool === 'execute_query' ? 'queryResults' : 'otherToolResults';
+
+/** Sums every request's split, finds the largest tool message of each kind, and totals what the model wrote. */
+export const tokenTotals = (performances: readonly PhrasingPerformance[]): TokenTotals | null => {
+	const byComponent = Object.fromEntries(CONTEXT_COMPONENTS.map((component) => [component, 0])) as ComponentRecord;
+	let requests = 0;
+	const completions: number[] = [];
+	let reasoning: number | null = null;
+	const largest: TokenTotals['largest'] = {};
+	for (const perf of performances) {
+		for (const request of perf.requests) {
+			if (request.context.tokens) {
+				requests += 1;
+				for (const component of CONTEXT_COMPONENTS) {
+					byComponent[component] += request.context.tokens[component];
+				}
+			}
+			if (request.completionTokens !== null) {
+				completions.push(request.completionTokens);
+			}
+			if (request.reasoningTokens !== undefined) {
+				reasoning = (reasoning ?? 0) + request.reasoningTokens;
+			}
+		}
+		for (const call of perf.toolCalls) {
+			const part = resultPart(call.tool);
+			if (call.resultTokens !== null && call.resultTokens > (largest[part]?.tokens ?? -1)) {
+				largest[part] = {
+					tool: call.tool,
+					...(call.catalogueId && { catalogueId: call.catalogueId }),
+					tokens: call.resultTokens,
+				};
+			}
+		}
+	}
+	if (requests === 0 && completions.length === 0) {
+		return null;
+	}
+	return {
+		requests,
+		byComponent,
+		total: CONTEXT_COMPONENTS.reduce((sum, component) => sum + byComponent[component], 0),
+		largest,
+		output: {
+			requests: completions.length,
+			completionTokens: completions.reduce((sum, value) => sum + value, 0),
+			perRequest: spread(completions),
+			reasoningTokens: reasoning,
+		},
+	};
 };
 
 const isOverflow = (record: EvalRecord) =>
@@ -120,6 +199,18 @@ export const runPerformance = (records: readonly EvalRecord[]): RunPerformance =
 	const tool = median(firsts.map(({ tokens }) => tokens.toolDefinitions));
 	const server = median(firsts.map(({ tokens }) => tokens.serverInstructions));
 	const cre = median(firsts.map(({ tokens }) => tokens.creInstructions));
+	const toolTokens = new Map<string, number[]>();
+	for (const { perf } of withPerf) {
+		for (const [name, value] of Object.entries(perf.toolDefinitionTokens ?? {})) {
+			toolTokens.set(name, [...(toolTokens.get(name) ?? []), value]);
+		}
+	}
+	const perToolDefinitions =
+		toolTokens.size === 0
+			? null
+			: Object.fromEntries(
+					[...toolTokens.entries()].map(([name, values]) => [name, Math.round(median(values) as number)]),
+				);
 	const staticSurface: StaticSurface | null =
 		window && tool !== null && server !== null && cre !== null
 			? {
@@ -130,8 +221,10 @@ export const runPerformance = (records: readonly EvalRecord[]): RunPerformance =
 					fixedFraction: (tool + server + cre) / window,
 					fraction: (tool + server) / window,
 					method: firsts.some(({ method }) => method === 'measured') ? 'measured' : 'estimated',
+					perTool: perToolDefinitions,
 				}
 			: null;
+	const tokens = tokenTotals(withPerf.map(({ perf }) => perf));
 	const perTool = new Map<string, number[]>();
 	for (const { perf } of withPerf) {
 		for (const call of perf.toolCalls) {
@@ -195,6 +288,7 @@ export const runPerformance = (records: readonly EvalRecord[]): RunPerformance =
 			),
 		},
 		staticSurface,
+		tokens,
 		toolResultTokens: Object.fromEntries(
 			[...perTool.entries()].map(([name, values]) => [
 				name,

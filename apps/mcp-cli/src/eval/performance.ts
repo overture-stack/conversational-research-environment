@@ -130,6 +130,11 @@ export type PhrasingPerformance = {
 	/** The request with the fullest prompt. */
 	peakRequestIndex: number | null;
 	completionTokens: number;
+	/**
+	 * Each tool's definition, by tool, in tokens: from the first request with a split, measured or estimated as it was.
+	 * Absent from records written before it was recorded.
+	 */
+	toolDefinitionTokens?: Record<string, number>;
 	requests: RequestRecord[];
 	toolCalls: ToolCallRecord[];
 };
@@ -162,6 +167,8 @@ const parseArgs = (raw: string): Record<string, unknown> => {
 export type RequestTexts = {
 	texts: Record<ContextComponent, string>;
 	toolResults: { callId: string; tool: string; catalogueId?: string; text: string }[];
+	/** Each tool's definition as it appears in `texts.toolDefinitions`. */
+	toolDefinitions: { tool: string; text: string }[];
 };
 
 /**
@@ -183,15 +190,15 @@ export const requestTexts = (request: ProviderRequest, creInstructions: string |
 	} else {
 		texts.serverInstructions = system;
 	}
+	const toolDefinitions = request.tools.map(({ name, description, parameters }) => ({
+		tool: toolOf(name),
+		text: JSON.stringify({
+			type: 'function',
+			function: { name, ...(description !== undefined && { description }), parameters },
+		}),
+	}));
 	texts.toolDefinitions =
-		request.tools.length === 0
-			? ''
-			: JSON.stringify(
-					request.tools.map(({ name, description, parameters }) => ({
-						type: 'function',
-						function: { name, ...(description !== undefined && { description }), parameters },
-					})),
-				);
+		toolDefinitions.length === 0 ? '' : `[${toolDefinitions.map(({ text }) => text).join(',')}]`;
 	const calls = new Map<string, { tool: string; catalogueId?: string }>();
 	const conversation: string[] = [];
 	const toolResults: RequestTexts['toolResults'] = [];
@@ -225,7 +232,7 @@ export const requestTexts = (request: ProviderRequest, creInstructions: string |
 	texts.fieldLists = join((tool) => tool === GET_CATALOGUE_FIELDS);
 	texts.queryResults = join((tool) => tool === EXECUTE_QUERY);
 	texts.otherToolResults = join((tool) => tool !== GET_CATALOGUE_FIELDS && tool !== EXECUTE_QUERY);
-	return { texts, toolResults };
+	return { texts, toolResults, toolDefinitions };
 };
 
 /**
@@ -335,6 +342,25 @@ export const recordingProvider = (inner: LlmProvider): { provider: LlmProvider; 
 	return { provider, captured };
 };
 
+/**
+ * Each tool's definition in tokens: counted one by one with a tokenize endpoint, otherwise the request's tool
+ * definition tokens shared out by each definition's characters.
+ */
+export const perToolTokens = async (
+	definitions: readonly { tool: string; text: string }[],
+	total: number,
+	counter?: TokenCounter,
+): Promise<Record<string, number>> => {
+	if (counter) {
+		const counted: Record<string, number> = {};
+		for (const { tool, text } of definitions) {
+			counted[tool] = await counter.count(text);
+		}
+		return counted;
+	}
+	return apportion(total, Object.fromEntries(definitions.map(({ tool, text }) => [tool, text.length])));
+};
+
 const callTiming = (outcome: unknown) => ({
 	wireMs: isRecord(outcome) && typeof outcome.wireMs === 'number' ? outcome.wireMs : null,
 	waitingMs: isRecord(outcome) && typeof outcome.waitingMs === 'number' ? outcome.waitingMs : null,
@@ -390,16 +416,21 @@ export const phrasingPerformance = async (input: {
 	}
 
 	const requests: RequestRecord[] = [];
+	let toolDefinitionTokens: Record<string, number> | undefined;
 	for (const [position, entry] of captured.entries()) {
 		const index = position + 1;
 		const event = modelRequests[position];
 		const usage = entry.response?.usage;
 		const promptTokens = usage?.inputTokens ?? null;
 		const completionTokens = usage?.outputTokens ?? null;
-		const { texts, toolResults } = requestTexts(entry.request, input.creInstructions);
+		const { texts, toolResults, toolDefinitions } = requestTexts(entry.request, input.creInstructions);
 		const context = input.counter
 			? await measureSplit(texts, promptTokens, window, input.counter)
 			: estimateSplit(lengths(texts), promptTokens, window);
+		// The definitions are the same in every request, so the first split gives each tool's share.
+		if (!toolDefinitionTokens && context.tokens && toolDefinitions.length > 0) {
+			toolDefinitionTokens = await perToolTokens(toolDefinitions, context.tokens.toolDefinitions, input.counter);
+		}
 		// Each tool message's size, the first time it is sent, in the same unit as the split.
 		const totalChars = CONTEXT_COMPONENTS.reduce((sum, component) => sum + context.chars[component], 0);
 		for (const result of toolResults) {
@@ -462,6 +493,7 @@ export const phrasingPerformance = async (input: {
 		peakFraction: peak?.promptTokens == null ? null : peak.promptTokens / window,
 		peakRequestIndex: peak?.index ?? null,
 		completionTokens: requests.reduce((sum, request) => sum + (request.completionTokens ?? 0), 0),
+		...(toolDefinitionTokens && { toolDefinitionTokens }),
 		requests,
 		toolCalls,
 	};

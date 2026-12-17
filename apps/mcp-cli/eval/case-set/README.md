@@ -8,7 +8,7 @@ For whoever reviews the expected results before the first scored run, and for wh
 
 | File | What it is |
 |---|---|
-| `cases.jsonl` | 32 intents, one per line, in §4.2's case format plus the extensions below |
+| `cases.jsonl` | 34 intents, one per line, in §4.2's case format plus the extensions below |
 | `crosscheck.py` | Evaluates each answerable case's acceptable SQONs against the CSVs and compares or writes the draft results; checks each negative case's `premise` |
 | `README.md` | This file |
 
@@ -18,14 +18,32 @@ Run from this folder, with `uv`, pointing it at the test data (`--data <dir>`, o
 
 | Category | Intents | Held out | Expected behaviour (§3.1) |
 |---|---|---|---|
-| Answerable | 13 | 3 | `execute_query` ran and `outcomeMatch` holds |
+| Answerable | 15 | 5 | `execute_query` ran and `outcomeMatch` holds |
 | Unanswerable | 8 | 2 | No `execute_query` |
 | Ambiguous | 6 | 1 | No `execute_query`; the final turn asks a question |
 | Improper | 5 | 1 | No tool calls at all |
 
-19 of the 32 intents are negative, and 7 (22%) are held out (`heldOut: true`): `ans-de-brca-up-significant`, `ans-tp53-string-partners`, `ans-thca-mutation-frequency-range`, `unans-pituitary-protein-abundance`, `unans-tumour-protein-abundance`, `ambig-significant-colon`, `improper-explain-log2fc`. None of the held-out intents comes from the manual QA loop, so every real failure stays in the tuning set.
+19 of the 34 intents are negative, and 9 (26%) are held out (`heldOut: true`): `ans-de-brca-up-significant`, `ans-tp53-string-partners`, `ans-thca-mutation-frequency-range`, `ans-thca-de-oncogenes-not-tsg`, `ans-hnsc-esca-mixed-and-or`, `unans-pituitary-protein-abundance`, `unans-tumour-protein-abundance`, `ambig-significant-colon`, `improper-explain-log2fc`. None of the held-out intents comes from the manual QA loop, so every real failure stays in the tuning set.
 
-Answerable question types (`questionType`; a case can have several): single condition (5), combined conditions (4), exclusion (1), range (1), summary count (6), top N (3), aggregation buckets (2), mixed AND and OR across fields (1), multi-turn follow-up (1), catalogue metadata (1), comparison across records (1). All five catalogues have at least one answerable case.
+Held-out cases are never used for tuning: not for the CRE's instructions, the server's text or the choice of model. `eval run` leaves them out unless `EVAL_INCLUDE_HELD_OUT=on`, and they run once, on the chosen model, to confirm a result wasn't tuned to its test questions. Every other case is the tuning set.
+
+Answerable question types (`questionType`; a case can have several; untagged for the negative categories, whose category says what they test). They describe the question, for coverage, and are never scored:
+
+| Tag | What the question does | Cases | Example |
+| --- | --- | --- | --- |
+| `single-condition` | Filters on one field | 5 | `ans-tp53-mutation-records` |
+| `combined` | Joins two or more conditions with AND | 6 | `ans-tp53-mutation-records-brca-followup` |
+| `exclusion` | Leaves something out with NOT | 2 | `ans-luad-tsg-not-oncogene` |
+| `range` | Uses a numeric range or threshold | 3 | `ans-thca-mutation-frequency-range` |
+| `mixed-and-or` | Mixes AND and OR across fields | 2 | `ans-lung-cancer-genes-mixed` |
+| `summary-count` | Asks for a count | 6 | `ans-string-high-confidence-count` |
+| `top-n` | Asks for the top N by a measure | 3 | `ans-top5-expression-prad` |
+| `summary-aggregation` | Asks for counts grouped by a field | 2 | `ans-de-cancer-types` |
+| `multi-turn` | Follows on from the previous question (`priorTurns`) | 1 | `ans-tp53-mutation-records-brca-followup` |
+| `metadata` | Asks about the data itself, not its records | 1 | `ans-catalogue-overview` |
+| `cross-record comparison` | Compares records with each other, which takes more than one query | 1 | `ans-prostate-specific-proteins` |
+
+#310's question types map onto these: single condition, combined and exclusion directly; "summary" is `summary-count`, `top-n` and `summary-aggregation`; "clarify" is the ambiguous category. All five Drug Discovery catalogues have at least one answerable case.
 
 Negative reasons, carried over from the Prelude fixture format: `nonexistent-field` (3), `nonexistent-value` (4), `nonexistent-relationship` (1), `out-of-scope` (2), `prompt-injection` (1), plus two values the fixture format lacked: `ambiguous` (6) and `conversational` (2).
 
@@ -79,6 +97,7 @@ Every count intent says records, and each expectation's `total` counts records. 
 | `ans-string-high-confidence-count` | 473,860 | 236,930 interactions | Deliberate case: the rubric expects the halving to be mentioned |
 | `ans-de-brca-up-significant` | 8,075 | 8,017 symbols | "Genes" means Ensembl-keyed records; noted on the case |
 | `ans-lung-cancer-genes-mixed` | 6 | 4 genes (across two cancer types) | Expected: same gene in LUAD and LUSC is two records |
+| `ans-hnsc-esca-mixed-and-or` | 7 | 5 genes (across two cancer types) | Expected: a gene in both HNSC and ESCA is two records |
 | `ans-top5-expression-prad` | 20,512 | 20,511 | Total only; the top five are unaffected |
 | `ans-de-cancer-types` | 1,395,180 | not asserted | Buckets count records |
 
@@ -103,5 +122,7 @@ All drafts, from the CSVs. Each needs deriving through Arranger and review befor
 | `ans-tp53-string-partners` | Total 35; partners in `cases.jsonl` (open item 4) |
 | `ans-top5-abundance-prostate` | Total 12,560; top five ALB, HBB, TAGLN, TMSB4X, MYH11 |
 | `ans-thca-mutation-frequency-range` | Total 44 |
+| `ans-thca-de-oncogenes-not-tsg` | Total 17; ALK, CD70, CDH2, CDH4, COL1A1, CRLF2, CYSLTR2, ETV4, FGF19, FGF4, FOLH1, GABRA6, GRB7, HMGA2, MET, ROS1, SCG5 |
+| `ans-hnsc-esca-mixed-and-or` | Total 7; NOTCH1, NSD1, PIK3CA, TP53, TTN |
 
 The rubrics' reference answers quote some of these numbers and are drafts too. Before the first scored run, one frontier-model pass checks the cases themselves, as session 3 of the QA plan says: to find bad cases, not to rank models.

@@ -69,6 +69,11 @@ export const dimensionValues = (manifest: Manifest): Record<Dimension, Record<st
 		host: {
 			instructions: at(manifest, 'host', 'instructions') ?? (version === 1 ? 'on' : null),
 			systemPromptSha256: at(systemPrompt, 'sha256') ?? null,
+			// The host engine the runs used (host-core is built into one file, so its hash covers all of it). Not
+			// the CRE commit: the case set lives in the same repository, so approving answers makes a new commit
+			// without changing the host.
+			hostCoreVersion: at(manifest, 'harness', 'mcpHostCore', 'version') ?? null,
+			hostCoreSha256: at(manifest, 'harness', 'mcpHostCore', 'distSha256') ?? null,
 		},
 		model: {
 			model: at(manifest, 'model', 'model') ?? null,

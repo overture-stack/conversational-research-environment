@@ -748,7 +748,7 @@ export const conditionsOf = (manifest: Record<string, unknown>): Report['conditi
 		{ label: 'Date', value: `${text(at(manifest, 'startedAt'))} to ${text(at(manifest, 'finishedAt'))} (UTC)` },
 		{
 			label: 'Model',
-			value: `${text(at(manifest, 'model', 'model'))}, digest ${short(at(manifest, 'model', 'digest'))}, revision ${text(at(manifest, 'model', 'revision'))}, tier ${text(at(manifest, 'model', 'tier'), 'not set')}`,
+			value: `${text(at(manifest, 'model', 'model'))}, digest ${short(at(manifest, 'model', 'digest'))}, revision ${text(at(manifest, 'model', 'revision'))}`,
 		},
 		{
 			label: 'Serving stack',

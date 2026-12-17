@@ -46,7 +46,6 @@ const envSchema = z.object({
 	LLM_API_KEY: optional(z.string()),
 	LLM_MODEL: z.string().min(1).default('gemma4:e4b'),
 	LLM_MODEL_REVISION: optional(z.string()),
-	LLM_TIER: optional(z.enum(['small', 'medium', 'large'])),
 	LLM_TEMPERATURE: z.coerce.number().min(0).default(0),
 	LLM_TOP_P: z.coerce.number().gt(0).max(1).default(1),
 	LLM_TOP_K: optional(positiveInt),

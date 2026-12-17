@@ -8,7 +8,6 @@ import { hashValue } from './hash.js';
 
 export const CATEGORIES = ['answerable', 'unanswerable', 'ambiguous', 'improper'] as const;
 export const ELICITATION_POLICIES = ['accept', 'decline', 'not-advertised'] as const;
-export const TIERS = ['small', 'medium', 'large'] as const;
 /** Carried over from the Prelude fixture format, plus `ambiguous` and `conversational`. */
 export const NEGATIVE_REASONS = [
 	'nonexistent-field',
@@ -155,7 +154,6 @@ const caseSchema = z
 		priorTurns: z.array(z.string().min(1)).optional(),
 		questionType: z.array(z.string()).optional(),
 		source: z.string().optional(),
-		tiers: z.union([z.literal('all'), z.array(z.enum(TIERS))]).optional(),
 	})
 	.superRefine((evalCase, context) => {
 		const approvables = [

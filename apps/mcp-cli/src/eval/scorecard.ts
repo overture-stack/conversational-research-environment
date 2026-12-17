@@ -92,7 +92,6 @@ export type ScorecardRow = {
 export type ScorecardColumn = {
 	evalRunId: string;
 	model: string;
-	tier: string;
 	servingStack: string;
 	provisional: boolean;
 };
@@ -488,7 +487,6 @@ export const buildScorecard = (
 		columns: columns.map(({ run }) => ({
 			evalRunId: run.evalRunId,
 			model: text(at(run.manifest, 'model', 'model')),
-			tier: text(at(run.manifest, 'model', 'tier'), 'tier not set'),
 			servingStack:
 				`${text(at(run.manifest, 'model', 'servingEngine'))} ${text(at(run.manifest, 'model', 'servingVersion'), '')}`.trim(),
 			provisional: Number(at(run.manifest, 'caseSet', 'expectations', 'draft') ?? 0) > 0,
@@ -525,7 +523,7 @@ const GROUPS: Record<ScorecardRow['group'], string> = {
 /** The scorecard as Markdown. */
 export const renderScorecard = (scorecard: Scorecard): string => {
 	const { columns } = scorecard;
-	const header = `| | ${columns.map((column, index) => `[${index + 1}] ${column.model}<br>${column.tier}<br>${column.servingStack}${column.provisional ? '<br>_provisional_' : ''}`).join(' | ')} | Threshold |`;
+	const header = `| | ${columns.map((column, index) => `[${index + 1}] ${column.model}<br>${column.servingStack}${column.provisional ? '<br>_provisional_' : ''}`).join(' | ')} | Threshold |`;
 	const divider = `|---|${columns.map(() => '---').join('|')}|---|`;
 	const lines = [
 		`# eval scorecard, ${scorecard.generatedAt.slice(0, 10)}`,

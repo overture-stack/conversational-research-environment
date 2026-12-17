@@ -271,7 +271,6 @@ export const buildManifest = async (input: ManifestInput) => {
 			model: config.LLM_MODEL,
 			revision: config.LLM_MODEL_REVISION ?? null,
 			digest: digests[0] ?? null,
-			tier: config.LLM_TIER ?? null,
 			sampling: { ...modelSettings(config), greedy: isGreedy(config) },
 			contextWindow: { configured: config.LLM_CONTEXT_LENGTH, reportedByServer: reported },
 			toolTemplate: config.LLM_TOOL_TEMPLATE ?? null,

@@ -252,7 +252,6 @@ export const fixtureManifest = (
 			model,
 			revision: null,
 			digest: 'b'.repeat(64),
-			tier: model === 'gemma4:e4b' ? 'small' : 'medium',
 			sampling: { temperature: 0, topP: 1, seed: 42, maxOutputTokens: 4_096, greedy: true },
 			contextWindow: { configured: 16_384, reportedByServer: [16_384] },
 			tokenizer: 'not recorded',

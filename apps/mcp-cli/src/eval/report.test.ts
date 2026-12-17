@@ -384,7 +384,7 @@ describe('eval scorecard', () => {
 		);
 		const markdown = renderScorecard(scorecard);
 		assertShareable(markdown);
-		assert.match(markdown, /\[2\] qwen3:14b<br>medium<br>ollama 0\.40\.13/);
+		assert.match(markdown, /\[2\] qwen3:14b<br>ollama 0\.40\.13/);
 		assert.match(markdown, /## What differs besides the model/);
 		assert.match(markdown, /_\(10 s \(10 s\)\)_ †/);
 	});

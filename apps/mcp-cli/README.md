@@ -112,7 +112,7 @@ The manifest records the setting and the prompt's hash, so `eval compare` treats
 
 ## Cases
 
-A case follows the platform testing plan's § 4.2: `id`, `category`, `intent`, `phrasings`, `entrypoint` (`raw` or `query_arranger`), `elicitationPolicy`, `expect` (`catalogue`, `requiredTools`, `forbidden`, `sqon`, `result`, `params`, `rubric`), `budget`, `tiers`. `src/eval/cases.ts` holds the schema. A file ending in `.jsonl` holds one case per line, as the QA case set does; any other file holds JSON, `{ "cases": [...] }`. Both hash alike for the same cases.
+A case follows the platform testing plan's § 4.2: `id`, `category`, `intent`, `phrasings`, `entrypoint` (`raw` or `query_arranger`), `elicitationPolicy`, `expect` (`catalogue`, `requiredTools`, `forbidden`, `sqon`, `result`, `params`, `rubric`), `budget`; the platform testing plan's `tiers` field is left out. `src/eval/cases.ts` holds the schema. A file ending in `.jsonl` holds one case per line, as the QA case set does; any other file holds JSON, `{ "cases": [...] }`. Both hash alike for the same cases.
 
 The schema also takes the QA case set's extensions, listed in its README:
 
@@ -296,7 +296,7 @@ npm run eval -w apps/mcp-cli -- scorecard results/<run 1> results/<run 2> [--out
 
 Reads one or more run folders, typically one per model, and writes `scorecard-<local date>.md` and `.json` to `--out` (default `EVAL_OUT_DIR`, so `results/`), printing the Markdown. This is #310's standard format, reused unchanged by later QA reports and the Model calibration layer (#347); the JSON carries `scorecardVersion` (1), which changes with any change to the format.
 
-- **One column per run,** headed by its model, tier (`LLM_TIER`, else "tier not set") and serving stack, and marked provisional when it scored against draft expected results.
+- **One column per run,** headed by its model and serving stack, and marked provisional when it scored against draft expected results.
 - **Quality rows:** accuracy, correct declines, speed (turns), `paraphraseRobustness`, `answerDispersion` (read with the rates above it), forbidden patterns (runs clean, and runs with a pattern on improper cases), the judged placeholder, and void runs.
 - **Performance rows:** median time per question (90th percentile), end-to-end generation speed, the peak share of the window (fullest question, and the median question), the fixed cost (`staticSurfaceTokens` and its share of the window), the tokens the model wrote per request (median, and the most), and memory use. Token counts are each model's own; only shares of each model's own window compare across models.
 - **Hardware rows:** CPU, GPU, RAM and serving stack. Anything a run did not record, such as a run from before performance recording, reads "not recorded".

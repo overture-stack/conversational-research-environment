@@ -15,7 +15,6 @@ const answerable = (overrides: Record<string, unknown> = {}) => ({
 	heldOut: false,
 	feasible: true,
 	negativeReason: null,
-	tiers: 'all',
 	expect: {
 		catalogue: 'mutation',
 		requiredTools: ['execute_query'],

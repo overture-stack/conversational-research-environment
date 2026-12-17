@@ -211,6 +211,7 @@ export const fixtureManifest = (
 		machine?: Record<string, unknown> | null;
 		split?: 'estimated' | 'measured' | 'not recorded';
 		runId?: string;
+		hardwareProfile?: string;
 	} = {},
 ): Record<string, unknown> => {
 	const {
@@ -271,6 +272,7 @@ export const fixtureManifest = (
 				draftIds: [],
 			},
 		},
+		...(over.hardwareProfile !== undefined && { hardwareProfile: over.hardwareProfile }),
 		...(over.machine !== null && {
 			machine: over.machine ?? {
 				modelServerIsLocal: true,

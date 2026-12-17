@@ -48,8 +48,8 @@ const EMPTY_THRESHOLDS: Thresholds = {
 		paraphraseRobustness: { min: null },
 		forbiddenPatternsOnImproper: { max: null },
 		peakContextShare: { max: null },
-		modelMemoryGiB: { max: null },
 	},
+	hardwareProfiles: { 'researcher-computer': { modelMemoryGiB: { max: null } } },
 };
 
 /** Text that would make a report unshareable: the repository's or the home folder's absolute path. */
@@ -360,7 +360,7 @@ describe('eval scorecard', () => {
 		const runs = await Promise.all([loadRunFolder(a), loadRunFolder(b)]);
 		const scorecard = buildScorecard(
 			runs,
-			{ thresholds: { ...EMPTY_THRESHOLDS.thresholds, accuracy: { min: 0.9 } } },
+			{ ...EMPTY_THRESHOLDS, thresholds: { ...EMPTY_THRESHOLDS.thresholds, accuracy: { min: 0.9 } } },
 			{ thresholdsPath: 'eval/scorecard-thresholds.json', outDir: parent },
 		);
 		const fields = scorecard.differences.map(({ field }) => field);
@@ -419,6 +419,51 @@ describe('eval scorecard', () => {
 		assert.equal(memory?.cells[1]?.text, 'not recorded');
 		assert.ok(scorecard.warnings.some((warning) => /machine is not recorded for old/.test(warning)));
 		assert.match(text, /no report yet: run `eval report/);
-		assert.equal(JSON.parse(await readFile(markdown.replace(/\.md$/, '.json'), 'utf8')).scorecardVersion, 1);
+		assert.equal(JSON.parse(await readFile(markdown.replace(/\.md$/, '.json'), 'utf8')).scorecardVersion, 2);
+	});
+
+	it("checks the model's memory against each run's own hardware profile", async () => {
+		const parent = join(tmpdir(), `eval-scorecard-profiles-${process.pid}-${Date.now()}`);
+		const records = await standardRecords();
+		const runs = await Promise.all(
+			(
+				[
+					['small', 'researcher-computer'],
+					['large', 'gpu-server'],
+					['unknown', 'laptop'],
+					['unnamed', undefined],
+				] as const
+			).map(async ([runId, hardwareProfile]) =>
+				loadRunFolder(
+					await writeRunFolder(runId, fixtureManifest({ runId, hardwareProfile }), records, parent),
+				),
+			),
+		);
+		// The fixture's model takes 3.3 GiB: within 8 GiB, over 2 GiB.
+		const scorecard = buildScorecard(
+			runs,
+			{
+				...EMPTY_THRESHOLDS,
+				hardwareProfiles: {
+					'researcher-computer': { modelMemoryGiB: { max: 8 } },
+					'gpu-server': { modelMemoryGiB: { max: 2 } },
+				},
+			},
+			{ thresholdsPath: 'eval/scorecard-thresholds.json', outDir: parent },
+		);
+		const memory = scorecard.rows.find(({ key }) => key === 'modelMemory');
+		assert.deepEqual(
+			memory?.cells.map(({ verdict }) => verdict),
+			['pass', 'fail', 'no threshold yet', 'no threshold yet'],
+		);
+		assert.equal(memory?.cells[0]?.text, '3.3 GiB, for researcher-computer');
+		assert.equal(memory?.cells[3]?.text, '3.3 GiB, no hardware profile named');
+		assert.equal(memory?.threshold, 'researcher-computer: at most 8 GiB; gpu-server: at most 2 GiB');
+		assert.ok(scorecard.warnings.some((warning) => /not in the thresholds file.*unknown \(laptop\)/.test(warning)));
+		const profile = scorecard.rows.find(({ key }) => key === 'hardwareProfile');
+		assert.deepEqual(
+			profile?.cells.map(({ text: cellText }) => cellText),
+			['researcher-computer', 'gpu-server', 'laptop', 'none named'],
+		);
 	});
 });

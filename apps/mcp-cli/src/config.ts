@@ -74,6 +74,9 @@ const envSchema = z.object({
 	EVAL_INSTRUCTIONS: onOff.default('on'),
 	// The host's version label in the manifest. Default: host-core's version and the hash of its built entry point.
 	EVAL_HOST_LABEL: optional(z.string().min(1)),
+	// The hardware profile the run stands for, as named under `hardwareProfiles` in the scorecard thresholds file (such
+	// as `researcher-computer`). Recorded in the manifest; the scorecard checks the model's memory against its budget.
+	EVAL_HARDWARE_PROFILE: optional(z.string().min(1)),
 	EVAL_OUT_DIR: z.string().min(1).default(DEFAULT_OUT_DIR),
 	EVAL_REPEATS: positiveInt.default(1),
 	// Pinned: the plan fixes concurrency at 1, and the runner has no other mode.

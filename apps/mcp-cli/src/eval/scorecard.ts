@@ -28,7 +28,7 @@ import {
 } from './runFolder.js';
 import { type Count, countText, FEW_RUNS, type ScoreSet, scoreSet } from './scoreSet.js';
 
-export const SCORECARD_VERSION = 1;
+export const SCORECARD_VERSION = 2;
 
 const threshold = z
 	.object({ min: z.number().min(0).nullable().optional(), max: z.number().min(0).nullable().optional() })
@@ -46,9 +46,14 @@ const thresholdsSchema = z
 				paraphraseRobustness: threshold,
 				forbiddenPatternsOnImproper: threshold,
 				peakContextShare: threshold,
-				modelMemoryGiB: threshold,
 			})
 			.strict(),
+		// The hardware a model may run on, each with the most memory the model may use (model evaluation,
+		// "Candidates"). A run names its profile with EVAL_HARDWARE_PROFILE.
+		hardwareProfiles: z.record(
+			z.string().regex(/^[a-z0-9-]+$/, 'a profile name is lower-case letters, digits and hyphens'),
+			z.object({ description: z.string().optional(), modelMemoryGiB: threshold }).strict(),
+		),
 	})
 	.strict();
 
@@ -244,6 +249,20 @@ export const buildScorecard = (
 		);
 	}
 	const models = new Set(runs.map(({ manifest }) => text(at(manifest, 'model', 'model'))));
+	const profiles = thresholds.hardwareProfiles;
+	const profileOf = (run: RunFolder): string | null => {
+		const name = at(run.manifest, 'hardwareProfile');
+		return typeof name === 'string' && name !== '' ? name : null;
+	};
+	const unknownProfiles = runs.filter((run) => {
+		const name = profileOf(run);
+		return name !== null && !Object.hasOwn(profiles, name);
+	});
+	if (unknownProfiles.length > 0) {
+		warnings.push(
+			`Hardware profile not in the thresholds file, so its memory is not checked: ${unknownProfiles.map((run) => `${run.evalRunId} (${profileOf(run)})`).join(', ')}.`,
+		);
+	}
 
 	const rows: ScorecardRow[] = [
 		{
@@ -406,21 +425,34 @@ export const buildScorecard = (
 		{
 			key: 'modelMemory',
 			group: 'performance',
-			label: 'Memory use (model loaded, as the serving stack reports it)',
-			threshold: thresholdText(limits.modelMemoryGiB, (n) => `${n} GiB`),
+			label: "Memory use (model loaded, as the serving stack reports it), against the run's hardware profile",
+			threshold:
+				Object.entries(profiles)
+					.map(([name, profile]) => `${name}: ${thresholdText(profile.modelMemoryGiB, (n) => `${n} GiB`)}`)
+					.join('; ') || 'no hardware profiles in the thresholds file',
 			cells: columns.map(({ run }) => {
 				const size = at(run.manifest, 'machine', 'modelMemory', 'sizeBytes');
 				const gib = typeof size === 'number' ? size / 1024 ** 3 : null;
+				const name = profileOf(run);
+				const budget = name === null ? undefined : profiles[name]?.modelMemoryGiB;
 				return {
-					text: gib === null ? NOT_RECORDED : bytes(size),
+					text:
+						gib === null
+							? NOT_RECORDED
+							: `${bytes(size)}, ${name === null ? 'no hardware profile named' : `for ${name}`}`,
 					value: gib,
-					verdict: verdictOf(gib, limits.modelMemoryGiB),
+					verdict: gib === null ? 'not recorded' : verdictOf(gib, budget),
 					comparable: true,
 				};
 			}),
 		},
 		...(
 			[
+				[
+					'hardwareProfile',
+					'Hardware profile (EVAL_HARDWARE_PROFILE)',
+					(manifest: Record<string, unknown>) => text(at(manifest, 'hardwareProfile'), 'none named'),
+				],
 				['cpu', 'CPU', (manifest: Record<string, unknown>) => text(at(manifest, 'machine', 'cpu'))],
 				['gpu', 'GPU', (manifest: Record<string, unknown>) => text(at(manifest, 'machine', 'gpu'))],
 				[
@@ -445,7 +477,9 @@ export const buildScorecard = (
 		})),
 	];
 
-	const anySet = Object.values(limits).some(({ min, max }) => (min ?? null) !== null || (max ?? null) !== null);
+	const anySet = [...Object.values(limits), ...Object.values(profiles).map((profile) => profile.modelMemoryGiB)].some(
+		({ min, max }) => (min ?? null) !== null || (max ?? null) !== null,
+	);
 	const notes = [
 		`"few runs" marks a rate resting on fewer than ${FEW_RUNS} runs. No confidence intervals yet (§ 5.3.6).`,
 		"Token counts are each model's own: different models' tokenizers count differently, so compare shares of each model's window, never token totals (§ 3.6).",
@@ -468,6 +502,7 @@ export const buildScorecard = (
 			`; case set ${short(at(manifest, 'caseSet', 'hash'))}, ${text(at(manifest, 'caseSet', 'phrasings'))} phrasing(s)` +
 			`; expected results ${text(at(manifest, 'caseSet', 'expectations', 'approved'), '0')} approved, ${text(at(manifest, 'caseSet', 'expectations', 'draft'), '0')} draft` +
 			`; window ${text(at(manifest, 'model', 'contextWindow', 'configured'))}` +
+			`; hardware profile ${text(at(manifest, 'hardwareProfile'), 'none named')}` +
 			`; context split ${text(at(manifest, 'performance', 'contextSplit', 'method'))}` +
 			`; ${text(at(manifest, 'startedAt'))}`;
 		// Relative to the scorecard when it is written inside the repository, else to the repository.

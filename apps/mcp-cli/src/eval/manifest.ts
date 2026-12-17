@@ -312,6 +312,8 @@ export const buildManifest = async (input: ManifestInput) => {
 		},
 		// The machine that served the model; anything unreadable is "not recorded".
 		machine,
+		// The hardware profile the run stands for (EVAL_HARDWARE_PROFILE): declared, not measured.
+		hardwareProfile: config.EVAL_HARDWARE_PROFILE ?? null,
 		// Time, tokens and the context budget (§ 3.4), from the records; each number's source is named.
 		performance: {
 			timingSources: TIMING_SOURCES,

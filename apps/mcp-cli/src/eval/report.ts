@@ -816,6 +816,10 @@ export const conditionsOf = (manifest: Record<string, unknown>): Report['conditi
 				: NOT_RECORDED,
 		},
 		{
+			label: 'Hardware profile',
+			value: text(at(manifest, 'hardwareProfile'), 'none named (EVAL_HARDWARE_PROFILE)'),
+		},
+		{
 			label: 'Model memory',
 			value: isRecord(memory)
 				? `${bytes(memory.sizeBytes)} (${bytes(memory.vramBytes)} in GPU memory), loaded with ${text(memory.contextLength)} tokens; ${text(memory.source)}`

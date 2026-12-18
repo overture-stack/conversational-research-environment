@@ -7,7 +7,7 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
-const { containersIn, resultOf, SCHEMA } = require('./shapes.cjs');
+const { countsIn, resultOf, SCHEMA } = require('./shapes.cjs');
 
 const root = path.join(__dirname, '..', '..', '..', '..', '..');
 const source = readFileSync(
@@ -26,7 +26,7 @@ app.whenReady().then(() => {
 	});
 	const report = (outcome) => {
 		process.stdout.write(
-			`${JSON.stringify({ outcome, characters: json.length, containers: containersIn(json), ms: Math.round(performance.now() - started) })}\n`,
+			`${JSON.stringify({ outcome, characters: json.length, ...countsIn(json), ms: Math.round(performance.now() - started) })}\n`,
 		);
 		process.exit(0);
 	};

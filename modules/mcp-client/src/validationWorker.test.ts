@@ -170,6 +170,38 @@ suite('ValidationWorker', () => {
 		assert.equal(fitsHeap(emptyObjects, 64), false);
 	});
 
+	test('charges a result for keys that read as array indices', () => {
+		const objects = 300_000;
+		const plainKeys = JSON.stringify({ items: Array.from({ length: objects }, () => ({ ab: 0 })) });
+		const indexKeys = JSON.stringify({ items: Array.from({ length: objects }, () => ({ 33: 0 })) });
+
+		assert.equal(indexKeys.length, plainKeys.length);
+		assert.ok(fitsHeap(plainKeys, 64));
+		assert.equal(fitsHeap(indexKeys, 64), false);
+	});
+
+	test('counts an index key whose digits are escaped', () => {
+		const objects = 300_000;
+		const items = (key: string): string =>
+			`{"items":[${Array.from({ length: objects }, () => `{"${key}":0}`).join(',')}]}`;
+		const plainKey = items('abcdefghijkl');
+		const escapedDigits = items('\\u0033\\u0033');
+
+		assert.equal(escapedDigits.length, plainKey.length);
+		assert.ok(fitsHeap(plainKey, 100));
+		assert.equal(fitsHeap(escapedDigits, 100), false);
+	});
+
+	test('does not count brackets inside a string as objects', () => {
+		const characters = 3_000_000;
+		const bracketsInText = JSON.stringify({ text: '{'.repeat(characters) });
+		const emptyObjects = JSON.stringify({ items: Array.from({ length: characters / 3 }, () => ({})) });
+
+		assert.ok(Math.abs(emptyObjects.length - bracketsInText.length) < 16, 'the two are the same length');
+		assert.ok(fitsHeap(bracketsInText, 64));
+		assert.equal(fitsHeap(emptyObjects, 64), false);
+	});
+
 	test('ends a check past its time limit, naming the limit', async () => {
 		const worker = workerFor({ slow: BACKTRACKING_SCHEMA });
 

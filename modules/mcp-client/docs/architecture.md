@@ -192,17 +192,20 @@ So one server's slow check delays the others without using up their time, and en
 
 **The defaults are measured under Electron**, by `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs`, since Node doesn't count a result copied into a worker against its heap. For that reason the app's Electron check, not a module test, confirms the heap default. Under Electron 45.3.4, with results of 32 and 64 million characters of JSON:
 
-| Results                                       | Heap per million characters | Slowest check from a cold start |
-| --------------------------------------------- | --------------------------- | ------------------------------- |
-| Long values, nested hits and buckets in ASCII | 2.0 to 2.3 MB               | 126 ms                          |
-| The same in CJK                               | 3.7 to 4.1 MB               | 169 ms                          |
-| Many tiny objects, ASCII and CJK              | 3.4 to 5.2 MB               | 348 ms                          |
-| Empty arrays, which any server can send       | 6.0 to 6.6 MB               | 1,475 ms                        |
-| Empty objects, which any server can send      | 10.1 to 10.9 MB             | 1,927 ms                        |
+| Results                                             | Heap per million characters | Slowest check from a cold start |
+| --------------------------------------------------- | --------------------------- | ------------------------------- |
+| Long values, nested hits and buckets in ASCII       | 2.0 to 2.3 MB               | 145 ms                          |
+| The same in CJK                                     | 3.7 to 4.1 MB               | 161 ms                          |
+| Many tiny objects, ASCII and CJK                    | 3.4 to 5.2 MB               | 375 ms                          |
+| Empty arrays, which any server can send             | 6.0 to 6.6 MB               | 1,422 ms                        |
+| Empty objects, which any server can send            | 10.1 to 10.9 MB             | 1,952 ms                        |
+| Objects with a different key each                   | 11.6 to 11.7 MB             | 2,124 ms                        |
+| Objects keyed by an array index, such as `{"33":0}` | 19.7 to 19.9 MB             | 1,993 ms                        |
 
-- **Heap:** a result is estimated to need 12 MB, plus 4.1 MB per million characters, plus 21 MB per million objects and arrays, counted by their opening brackets. It is sent only if the heap is twice that. Every shape measured needs at most its estimate, so each gets at least twice the room it needs.
-- **The default heap** gives that room to the largest Arranger-shaped result `maxResponseBytes` allows: structured content of half the response, with one object per 8 characters. It is capped at 736 MB, which it reaches from about 101 MiB. A result denser in objects can be checked only at a smaller size: empty objects up to about 32 million characters.
-- **Time:** 6 s, to allow for slower machines and load. That is about six times the slowest check of a result the default heap admits: 917 ms, for 32 million characters of empty objects.
+- **Heap:** a result is estimated to need 12 MB, plus 4.1 MB per million characters, plus 21 MB per million objects and arrays, plus 130 MB per million keys made only of digits, which V8 stores as array elements. One pass counts them, skipping strings. A result is sent only to a heap twice its estimate.
+- **What the margin covers:** every shape measured needs at most its estimate, and so gets at least twice its need, except objects with a different key each. V8 builds a hidden class for each key, so these need about twice their estimate and get only about their need.
+- **The default heap** gives that room to the largest Arranger-shaped result `maxResponseBytes` allows: structured content of half the response, with one object per 8 characters. It is capped at 736 MB, which it reaches from about 101 MiB. A result denser in objects can be checked only at a smaller size: empty objects up to about 32 million characters and index-keyed objects up to about 17 million. Objects with a different key each are admitted up to about 62 million characters, which need about 725 of the 736 MB.
+- **Time:** 6 s, to allow for slower machines and load. That is about three times the slowest check of a result the default heap admits: about 2 s, for about 62 million characters of objects with a different key each.
 
 **Why the margin.** Electron 45.3.4 aborted the whole process, not just the worker, when a large result ran out of heap just under its need: at 130 and 135 MB for 64 MiB of long-value JSON. At 110, 120 and 140 MB, and at every heap under Node, only the worker ended, as it did for a hostile schema at every heap. Empty objects aborted it the same way: at 645, 677 and 693 MB for 64 million characters, which need 697 MB. Moving checks into a separate process is tracked in `.dev/tech-debt.md`.
 

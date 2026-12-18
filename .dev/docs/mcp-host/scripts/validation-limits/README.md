@@ -6,7 +6,7 @@ The scripts behind `mcp-client`'s defaults for `outputValidationMaxHeapMb` and `
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `measure.cjs` | For each result shape at two sizes, finds the smallest heap that validates it, compares that with `mcp-client`'s estimate, and times a check from a cold start. Prints one JSON line per measurement |
 | `probe.cjs`   | One check in its own Electron process, since running out of heap can abort the whole process                                                                                                         |
-| `shapes.cjs`  | Result shapes: Arranger's `execute_query` results in ASCII and CJK, and arrays of empty objects or empty arrays, which any server can send. Also Arranger's output schema                            |
+| `shapes.cjs`  | Result shapes, Arranger's in ASCII and CJK and others any server can send, such as objects keyed by an array index. Also Arranger's output schema                                                    |
 
 ## Running them
 

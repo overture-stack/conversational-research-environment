@@ -31,14 +31,18 @@ const coefficient = (name) => {
 	}
 	return Number(match[1]);
 };
-const [base, perMillionCharacters, perMillionContainers] = [
+const [base, perMillionCharacters, perMillionContainers, perMillionIndexKeys] = [
 	'BASE_HEAP_MB',
 	'HEAP_MB_PER_MILLION_CHARACTERS',
 	'HEAP_MB_PER_MILLION_CONTAINERS',
+	'HEAP_MB_PER_MILLION_INDEX_KEYS',
 ].map(coefficient);
 /** `mcp-client`'s estimate of the heap a result needs, in MB, before its margin. */
-const estimateMb = (characters, containers) =>
-	base + (perMillionCharacters * characters) / 1_000_000 + (perMillionContainers * containers) / 1_000_000;
+const estimateMb = (characters, containers, indexKeys) =>
+	base +
+	(perMillionCharacters * characters) / 1_000_000 +
+	(perMillionContainers * containers) / 1_000_000 +
+	(perMillionIndexKeys * indexKeys) / 1_000_000;
 
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
@@ -100,9 +104,12 @@ for (const megaCharacters of [32, 64]) {
 				script,
 				megaCharacters: Number((cold.characters / 1_000_000).toFixed(1)),
 				megaContainers: Number((cold.containers / 1_000_000).toFixed(2)),
+				megaIndexKeys: Number((cold.indexKeys / 1_000_000).toFixed(2)),
 				heapMb,
 				heapMbPerMillionCharacters: Number((heapMb / (cold.characters / 1_000_000)).toFixed(2)),
-				estimateOverNeed: Number((estimateMb(cold.characters, cold.containers) / heapMb).toFixed(2)),
+				estimateOverNeed: Number(
+					(estimateMb(cold.characters, cold.containers, cold.indexKeys) / heapMb).toFixed(2),
+				),
 				abortedAtHeapMb: aborted,
 				coldCheckMs: cold.ms,
 				coldCheck: cold.outcome,

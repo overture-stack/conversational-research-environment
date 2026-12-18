@@ -76,10 +76,18 @@ const SHAPES = {
 	empty: (_script, n) => ({ ...envelope, hits: Array.from({ length: n }, () => ({})) }),
 	// `n` empty arrays, also one every 3 characters.
 	arrays: (_script, n) => ({ ...envelope, aggregations: { values: Array.from({ length: n }, () => []) } }),
+	// `n` objects keyed by the index 33, the costliest index measured: V8 gives it room for the elements below it.
+	indexKeys: (_script, n) => ({ ...envelope, hits: Array.from({ length: n }, () => ({ 33: 0 })) }),
+	// `n` objects with a different key each, so V8 builds a hidden class for each. Keys of one width keep the size
+	// linear in `n`.
+	distinctKeys: (_script, n) => ({
+		...envelope,
+		hits: Array.from({ length: n }, (_, hit) => ({ [`k${hit.toString(36).padStart(5, '0')}`]: 0 })),
+	}),
 };
 
 /** Shapes with no text, which measure the same in either script. */
-const ASCII_ONLY = new Set(['empty', 'arrays']);
+const ASCII_ONLY = new Set(['empty', 'arrays', 'indexKeys', 'distinctKeys']);
 
 const characters = (value) => JSON.stringify(value).length;
 
@@ -91,16 +99,45 @@ const resultOf = (shape, script, target) => {
 	return SHAPES[shape](script, Math.max(1, Math.round(small + (target - atSmall) / perN)));
 };
 
-/** The objects and arrays in a JSON text, counted as `mcp-client`'s estimate counts them. */
-const containersIn = (json) => {
+/** Counts a JSON text's objects and arrays and its index keys, as `mcp-client`'s estimate does. */
+const countsIn = (json) => {
 	let containers = 0;
-	for (let index = 0; index < json.length; index++) {
+	let indexKeys = 0;
+	let index = 0;
+	while (index < json.length) {
 		const code = json.charCodeAt(index);
-		if (code === 0x7b || code === 0x5b) {
-			containers++;
+		if (code === 0x22) {
+			let end = index + 1;
+			let digitsOnly = true;
+			while (end < json.length && json.charCodeAt(end) !== 0x22) {
+				const inner = json.charCodeAt(end);
+				if (inner === 0x5c) {
+					end += 2;
+					continue;
+				}
+				if (inner < 0x30 || inner > 0x39) {
+					digitsOnly = false;
+				}
+				end++;
+			}
+			if (digitsOnly && end > index + 1) {
+				let next = end + 1;
+				while (next < json.length && ' \n\r\t'.includes(json[next])) {
+					next++;
+				}
+				if (json.charCodeAt(next) === 0x3a) {
+					indexKeys++;
+				}
+			}
+			index = end + 1;
+		} else {
+			if (code === 0x7b || code === 0x5b) {
+				containers++;
+			}
+			index++;
 		}
 	}
-	return containers;
+	return { containers, indexKeys };
 };
 
-module.exports = { ASCII_ONLY, containersIn, resultOf, SCHEMA, SHAPES };
+module.exports = { ASCII_ONLY, countsIn, resultOf, SCHEMA, SHAPES };

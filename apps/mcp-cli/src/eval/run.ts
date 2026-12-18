@@ -34,7 +34,7 @@ export const evalRun = async (config: EvalConfig): Promise<string> => {
 	const { cases, phrasings, heldOutSkipped } = selectCases(caseSet.cases, caseSelection(config));
 	const idsWith = (status: ReturnType<typeof expectationStatus>) =>
 		cases.filter((evalCase) => expectationStatus(evalCase) === status).map(({ id }) => id);
-	const expectations = { approved: idsWith('approved'), draft: idsWith('draft'), none: idsWith('none') };
+	const expectations = { verified: idsWith('verified'), unverified: idsWith('unverified'), none: idsWith('none') };
 	const testbed = await readTestbedIdentity(resolve(config.EVAL_TESTBED_SNAPSHOT_PATH));
 	if (!isGreedy(config)) {
 		log('WARNING: sampling is not greedy; the manifest records this.');
@@ -51,7 +51,7 @@ export const evalRun = async (config: EvalConfig): Promise<string> => {
 	log(
 		`instructions ${config.EVAL_INSTRUCTIONS}${systemPrompt === undefined ? ' (the server provides its own only)' : ` (${promptPath})`}; ` +
 			`test bed ${testbed.snapshotSha256?.slice(0, 12) ?? 'not identified'}; expectations: ` +
-			`${expectations.approved.length} approved, ${expectations.draft.length} draft, ` +
+			`${expectations.verified.length} verified, ${expectations.unverified.length} unverified, ` +
 			`${expectations.none.length} none (scored by category)`,
 	);
 	log(

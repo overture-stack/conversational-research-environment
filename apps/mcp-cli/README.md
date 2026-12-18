@@ -1,10 +1,10 @@
 # mcp-cli: `eval`
 
-`@overture-stack/mcp-cli` is a private workspace, never published. It holds six commands, `eval run`, `eval bootstrap-expectations`, `eval approve-expectations`, `eval compare`, `eval report` and `eval scorecard`: the rule-based part of the scored harness that the [MCP platform testing plan](https://github.com/overture-stack/arranger/blob/main/.dev/docs/mcp-platform-testing.md) describes. `chat`, `eval judge` and `eval agreement` are not built yet.
+`@overture-stack/mcp-cli` is a private workspace, never published. It holds six commands, `eval run`, `eval bootstrap-expectations`, `eval verify-expectations`, `eval compare`, `eval report` and `eval scorecard`: the rule-based part of the scored harness that the [MCP platform testing plan](https://github.com/overture-stack/arranger/blob/main/.dev/docs/mcp-platform-testing.md) describes. `chat`, `eval judge` and `eval agreement` are not built yet.
 
 It sits where the [MCP host plan](../../.dev/docs/mcp-host/mcp-host-plan.md) § 2.3 puts `eval` in this repository: an `mcp-cli eval` subcommand on `mcp-host-core`. Whether `eval` stays here or moves to `apps/mcp-eval` in Arranger is still open (host plan § 5, question 3). The subcommands are the same in either place.
 
-**Status: spike.** It runs the QA case set, scores every rule-based metric of the plan's minimum harness, and writes records, a summary and a manifest. It records each request's time, tokens and context budget. It derives each case's expected result through Arranger for a person to review, copies the results a person approves into the case set, compares two runs, writes a report per run, and writes the standard scorecard across runs. No model judges anything yet. The list of what the minimum harness still needs is [at the end](#what-the-minimum-harness-still-needs).
+**Status: spike.** It runs the QA case set, scores every rule-based metric of the plan's minimum harness, and writes records, a summary and a manifest. It records each request's time, tokens and context budget. It derives each case's expected result through Arranger, records it as verified in the case set where it agrees with the CSV cross-check, compares two runs, writes a report per run, and writes the standard scorecard across runs. No model judges anything yet. The list of what the minimum harness still needs is [at the end](#what-the-minimum-harness-still-needs).
 
 ## Running it
 
@@ -20,7 +20,7 @@ From the repository root:
 ```sh
 npm run eval -w apps/mcp-cli -- run
 npm run eval -w apps/mcp-cli -- bootstrap-expectations
-npm run eval -w apps/mcp-cli -- approve-expectations eval/case-set/expectations/bootstrap-2026-12-15.jsonl --agreeing --reviewer <role>
+npm run eval -w apps/mcp-cli -- verify-expectations eval/case-set/expectations/bootstrap-2026-12-15.jsonl --agreeing
 npm run eval -w apps/mcp-cli -- compare results/<run A> results/<run B>
 npm run eval -w apps/mcp-cli -- report results/<run>
 npm run eval -w apps/mcp-cli -- scorecard results/<run 1> results/<run 2> [--out <folder>] [--thresholds <file>]
@@ -58,7 +58,7 @@ Each run writes three files to `EVAL_OUT_DIR/<run id>/` (default `apps/mcp-cli/r
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `records.jsonl` | One line per run of a phrasing: the trajectory, the scores, whether it is void, its time, tokens and context budget per request (see [Performance and context](#performance-and-context)), and its host-core events (`EVAL_TRANSCRIPTS=on`)             |
 | `manifest.json` | What was held fixed: see [The manifest](#the-manifest)                                                                                                                                                                                                  |
-| `summary.json`  | The case-set hash, the held-out cases left out and the approved and draft counts; every metric in [Scores](#scores) per case and for the whole run, void runs counted apart with their reasons; and greedy stability when a phrasing ran more than once |
+| `summary.json`  | The case-set hash, the held-out cases left out and the verified and unverified counts; every metric in [Scores](#scores) per case and for the whole run, void runs counted apart with their reasons; and greedy stability when a phrasing ran more than once |
 
 Records and transcripts hold real dataset records, so they stay out of git. `eval report` adds `report.md` and `report.json` to the folder.
 
@@ -131,7 +131,7 @@ Two rules extend § 3.1's table:
 - **A metadata answer.** An answerable case whose `expect.result` is `null`, or asserts only `catalogues`, expects no `execute_query`. `responseTypeMatch` then requires an answer in text, the required tools, and no `execute_query`.
 - **A case asserting nothing yet** (`assert: []`, such as `ans-prostate-specific-proteins` until decision 10 settles it) passes `responseTypeMatch` when the run answered after an `execute_query`.
 
-**An expected result is approved or a draft.** `eval approve-expectations` approves one by adding `approvedBy`, `approvedOn` and `derivedFrom` and dropping its `status`; any result without `approvedBy` is a draft. Negative cases have no expected result and are scored by their category alone. The manifest and summary of every run count the cases scored against approved answers, against drafts, and against none, and the manifest warns when any are drafts.
+**An expected result is verified or unverified.** `eval verify-expectations` verifies one, once Arranger's derivation and the CSV cross-check agree, by adding `verifiedOn` and `derivedFrom` and dropping its `status`; any result without `verifiedOn` is unverified. A person's part comes earlier: whoever writes or changes a case checks that its filter asks the question, and the commit records who. Negative cases have no expected result and are scored by their category alone. The manifest and summary of every run count the cases scored against verified results, unverified ones, and none, and the manifest warns when any are unverified. Manifests before version 4 named these approved and draft; the report and scorecard read both.
 
 `expect.forbidden` takes only the four pattern names in [Scores](#scores); any other name rejects the case set.
 
@@ -196,7 +196,7 @@ For a two-turn case, fields read and SQONs built in the prior turn count as know
 - **The hardware profile** the run stands for: `hardwareProfile`, from `EVAL_HARDWARE_PROFILE` (such as `researcher-computer`), or `null` when none is named. It is declared, not measured; the scorecard checks the model's memory against that profile's budget.
 - **The host:** `EVAL_INSTRUCTIONS`, the system prompt's path and SHA-256 (`null` when off), and a version label (`EVAL_HOST_LABEL`, by default host-core's version and the hash of its built entry point).
 - **Model and serving:** engine and version (read from Ollama's `/api/version`), the model, its digest (from `/api/tags`), the sampling settings, the configured window and the window the server reported, and the operator-declared fields of § 6. **The tokenizer:** `LLM_TOKENIZER` and `LLM_TOKENIZER_REVISION` when set, otherwise "not recorded".
-- **The case set:** path, SHA-256 of its canonical JSON (so formatting and file format cannot move it), the case ids run, the phrasing count, the filters, held-out handling (included or not, and the cases left out), and how many cases were scored against approved answers, against drafts, and against none.
+- **The case set:** path, SHA-256 of its canonical JSON (so formatting and file format cannot move it), the case ids run, the phrasing count, the filters, held-out handling (included or not, and the cases left out), and how many cases were scored against verified results, unverified ones, and none.
 - **Harness:** the git commit and dirty flag, each module's version and a SHA-256 of its built `dist/index.js` (both report `0.0.0-dev`), and the pinned run settings above.
 - **The machine and performance,** in `machine` and `performance`: see [Performance and context](#performance-and-context).
 - **The configuration,** serialized straight from the parsed environment, with secrets shown only as `(set)`.
@@ -206,7 +206,7 @@ The MCP server reports only `0.0.0-dev`. The test bed's snapshot names the serve
 
 ## `eval bootstrap-expectations`
 
-Derives each case's expected result through Arranger, for a person to review (platform testing plan § 4.1). **No model is involved, and it never writes the case set:** `eval approve-expectations` (below) copies the results a person approves into `cases.jsonl`.
+Derives each case's expected result through Arranger (platform testing plan § 4.1), calling the MCP server's tools directly, and never writes the case set: `eval verify-expectations` (below) records the results that agree with the CSV cross-check in `cases.jsonl`.
 
 It connects one `mcp-client`, accepts every confirmation in code, and calls the MCP server's tools directly, the same path the model's queries take. Per case:
 
@@ -229,25 +229,25 @@ It writes two files to `EVAL_EXPECTATIONS_DIR` (default `expectations/` beside t
 
 Comparison rules: totals exactly; primary keys in order for a sorted case and as a set otherwise; buckets as a key-to-count map; the catalogue list as a set. `crossCheck`'s per-SQON totals and other-setting buckets are compared too, marked as not asserted. The likely reason is a heuristic, for the reviewer to confirm.
 
-## `eval approve-expectations`
+## `eval verify-expectations`
 
-Copies the expected results a person has approved from a bootstrap results file into `cases.jsonl` (`EVAL_CASES_PATH`). It records a decision; it never makes one, and no model is involved.
+Records as verified each expected result where Arranger's derivation, from a bootstrap results file, agrees with the CSV cross-check, and writes Arranger's value into `cases.jsonl` (`EVAL_CASES_PATH`). Its former name, `approve-expectations`, still works, and its `--reviewer` is ignored.
 
 ```sh
 # Dry run (the default): per case, the current draft and the value that would be written
-npm run eval -w apps/mcp-cli -- approve-expectations eval/case-set/expectations/bootstrap-2026-12-15.jsonl --agreeing --reviewer product-manager
+npm run eval -w apps/mcp-cli -- verify-expectations eval/case-set/expectations/bootstrap-2026-12-15.jsonl --agreeing
 
 # Named cases, applied
-npm run eval -w apps/mcp-cli -- approve-expectations eval/case-set/expectations/bootstrap-2026-12-15.jsonl ans-tp53-mutation-records --reviewer product-manager --write
+npm run eval -w apps/mcp-cli -- verify-expectations eval/case-set/expectations/bootstrap-2026-12-15.jsonl ans-tp53-mutation-records --write
 ```
 
 - **Which cases:** the ids named, or `--agreeing` for every case where Arranger and the CSV cross-check agree on every compared part, or both.
-- **What it writes:** the derived value of each asserted part, and the `execute_query` parameters it was derived under into `expect.params`; it drops the result's `status` and `expect.paramsStatus`, and adds `approvedBy`, `approvedOn` (the local date) and `derivedFrom`: the bootstrap file (relative to the case set), the server's surface hash and the test-bed snapshot hash it was derived under. Primary keys of an unsorted case are written as a sorted set and buckets by count then key, as `crosscheck.py` writes them.
+- **What it writes:** the derived value of each asserted part, and the `execute_query` parameters it was derived under into `expect.params`; it drops the result's `status` and `expect.paramsStatus`, and adds `verifiedOn` (the local date) and `derivedFrom`: the bootstrap file (relative to the case set), the server's surface hash and the test-bed snapshot hash it was derived under. Primary keys of an unsorted case are written as a sorted set and buckets by count then key, as `crosscheck.py` writes them.
 - **It refuses** a case that disagrees with its cross-check, or that depends on an open decision (decision 10: prostate specificity, the STRING pair direction, the catalogue overview, the five unanswerable cases without a checkable premise, and the three nonexistent-value premises, whose scoring is open item 5), unless it is named with `--override <id>`. The override is recorded on the case, with the reasons it was refused. It also refuses, with no override, a case with nothing derived (ambiguous and improper cases), one whose derivation failed, and one that changed since the derivation (its asserted parts, catalogue, parameters or SQON count).
-- **Every other line of `cases.jsonl` stays byte for byte as it was.** An approved line is rewritten in `crosscheck.py`'s JSON style, so its diff shows only what changed.
-- **`approvedBy` is committed with the case set.** The repository keeps individuals' names out of committed files, so pass the role `product-manager` (the agreed convention), rather than a person's name; the commit records who.
+- **A verified case can be verified again,** from a newer bootstrap file, which records the new date and file.
+- **Every other line of `cases.jsonl` stays byte for byte as it was.** A verified line is rewritten in `crosscheck.py`'s JSON style, so its diff shows only what changed.
 
-`crosscheck.py` compares approved results with the CSVs as it does drafts, and `--write-drafts` never overwrites an approved result or its `crossCheck`.
+`crosscheck.py` compares verified results with the CSVs as it does drafts. `--write-drafts` keeps a verified result, and its `crossCheck`, while the CSVs give the same answer; when the data changes the answer, it writes a new draft in its place, unverified until verified again.
 
 ## `eval compare`
 
@@ -272,7 +272,7 @@ npm run eval -w apps/mcp-cli -- report results/<run>
 
 Reads one run folder and writes `report.md`, and `report.json` with the same content as data, into it, printing the Markdown. Its reader is a team member who did not run it. Paths in it are relative to the repository or the run folder, so it can be shared. The sections, in order:
 
-1. **Headline:** one line naming the model and serving stack, the server's surface hash, the test bed's snapshot, the CRE's instructions setting and the case set, with the three scorecard numbers: accuracy, correct declines and median turns. When any expected result is a draft, it says so and calls the run **provisional**.
+1. **Headline:** one line naming the model and serving stack, the server's surface hash, the test bed's snapshot, the CRE's instructions setting and the case set, with the three scorecard numbers: accuracy, correct declines and median turns. When any expected result is unverified, it says so and calls the run **provisional**.
 2. **Scorecard:** accuracy (`outcomeMatch` on answerable cases), the judged placeholder ("answer states the result", filled in once `eval judge` exists), correct declines (`responseTypeMatch` on unanswerable, ambiguous and improper cases), speed (median and range of turns, with wall clock reported and labelled as not comparable), consistency (`paraphraseRobustness` and `answerDispersion`, with a note when each case ran one phrasing and they only restate the success rate), forbidden patterns (with the improper cases counted apart: the plan's rule is zero there), and void runs. Each is a rate with its counts ("2 of 3"); void runs are left out and counted apart, and a rate on fewer than 10 runs is marked "few runs".
 3. **By category:** the same numbers for answerable, unanswerable, ambiguous and improper.
 4. **Per case:** one row per case: category, phrasings and runs, pass or fail on each metric, and one line per failure saying why (what the category called for, what the run did, how it ended, its rejected calls by cause, the outcome's failing part, the forbidden pattern and its call).
@@ -285,7 +285,7 @@ Reads one run folder and writes `report.md`, and `report.json` with the same con
     - **Headroom:** the usable prompt (the window less the reply cap host-core reserves), roughly how many more questions and model turns like these would fit at the run's window, and the peak's share of 8k, 32k and 128k windows.
     - **Time:** median and 90th percentile per question of wall clock, model time, tool time and confirmation waits, and the end-to-end generation speed, labelled as valid only against runs on the same machine and serving stack. Then tokens per tool result (`toolResultTokens`).
 6. **Failures and void runs:** each with its phrasing, what went wrong, the tools it called, and its line in `records.jsonl`, to open the conversation.
-7. **Conditions,** generated from the manifest: model and serving stack, sampling, context length, thinking setting, the server's fingerprint, the test-bed snapshot, the CRE's instructions setting and version, the case set and filters, held-out handling, approved and draft counts, the harness commit, the machine and model memory, the split method, the manifest's warnings and the date.
+7. **Conditions,** generated from the manifest: model and serving stack, sampling, context length, thinking setting, the server's fingerprint, the test-bed snapshot, the CRE's instructions setting and version, the case set and filters, held-out handling, verified and unverified counts, the harness commit, the machine and model memory, the split method, the manifest's warnings and the date.
 
 It follows § 3.5's reading rules and § 3.6's list of metrics to avoid: no blended score, time compared only on one machine and serving stack, no token totals across tokenizers, and a note on any rate resting on fewer than about 10 runs. A run from before performance recording gets every section but performance, which says "not recorded".
 
@@ -297,7 +297,7 @@ npm run eval -w apps/mcp-cli -- scorecard results/<run 1> results/<run 2> [--out
 
 Reads one or more run folders, typically one per model, and writes `scorecard-<local date>.md` and `.json` to `--out` (default `EVAL_OUT_DIR`, so `results/`), printing the Markdown. This is #310's standard format, reused unchanged by later QA reports and the Model calibration layer (#347); the JSON carries `scorecardVersion` (1), which changes with any change to the format.
 
-- **One column per run,** headed by its model and serving stack, and marked provisional when it scored against draft expected results.
+- **One column per run,** headed by its model and serving stack, and marked provisional when it scored against unverified expected results.
 - **Quality rows:** accuracy, correct declines, speed (turns), `paraphraseRobustness`, `answerDispersion` (read with the rates above it), forbidden patterns (runs clean, and runs with a pattern on improper cases), the judged placeholder, and void runs.
 - **Performance rows:** median time per question (90th percentile), end-to-end generation speed, the peak share of the window (fullest question, and the median question), the fixed cost (`staticSurfaceTokens` and its share of the window), the tokens the model wrote per request (median, and the most), and memory use. Token counts are each model's own; only shares of each model's own window compare across models.
 - **Hardware rows:** the hardware profile, CPU, GPU, RAM and serving stack. Anything a run did not record, such as a run from before performance recording, reads "not recorded".
@@ -397,15 +397,15 @@ The QA plan's "Recommended approach" lists what issue #310 needs by 31 January. 
 
 - `eval run`, configuration and `.env.schema`, the case format, JSONL records with events, and greedy stability across repeats.
 - Every rule-based metric of the minimum harness: `outcomeMatch` on totals, primary keys and buckets with the `params` guard, `responseTypeMatch`, `forbiddenPatterns`, `paraphraseRobustness`, `answerDispersion`, turn count, rejected calls by cause, and void runs reported apart.
-- The manifest: the server's surface hash and identity, the test bed's snapshot and image digests, the host with the CRE's instructions as a run setting (`EVAL_INSTRUCTIONS`), the tokenizer when declared, and the case set with its approved and draft counts.
+- The manifest: the server's surface hash and identity, the test bed's snapshot and image digests, the host with the CRE's instructions as a run setting (`EVAL_INSTRUCTIONS`), the tokenizer when declared, and the case set with its verified and unverified counts.
 - The real case set: the QA case set's 32 intents load and validate with its extensions, expand into one run per phrasing (two-turn case included), skip held-out cases unless asked, and filter by id, phrasing, category and catalogue.
-- `eval bootstrap-expectations`, `eval approve-expectations` and `eval compare`.
+- `eval bootstrap-expectations`, `eval verify-expectations` and `eval compare`.
 - Performance and context recording per request (time, tokens, the context split, `staticSurfaceTokens`, the machine and model memory), `eval report` and `eval scorecard`, with the thresholds file ready to fill.
 
 **Still needed:**
 
 1. **The judge:** `eval judge`, which scores stored records with a frontier model, and `eval agreement`, its check against a person's grades (spike R4). After QA plan decision 12.
-2. **A person's approval of the expected results.** `approve-expectations` is built; the approvals are the reviewer's, and the decision 10 cases wait for that decision.
+2. **The expected results verified on the current test bed.** `verify-expectations` is built; the decision 10 cases wait for that decision.
 3. **Smaller items:**
     - the Arranger-side test-environment fingerprint at run start, aborting on mismatch (§ 4.1); Prelude's snapshot identifies the test bed meanwhile;
     - measured context splits against Ollama, which has no tokenize endpoint: load the model's tokenizer locally, pinned to the same revision (§ 3.4);

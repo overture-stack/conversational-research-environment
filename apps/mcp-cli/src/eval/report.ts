@@ -16,6 +16,7 @@ import {
 import { runPerformance, type RunPerformance } from './performanceSummary.js';
 import { type EvalRecord } from './record.js';
 import {
+	expectationCounts,
 	at,
 	bytes,
 	cell,
@@ -730,6 +731,7 @@ export const conditionsOf = (manifest: Record<string, unknown>): Report['conditi
 	const window = at(manifest, 'model', 'contextWindow');
 	const filters = at(manifest, 'caseSet', 'filters');
 	const expectations = at(manifest, 'caseSet', 'expectations');
+	const counts = expectationCounts(manifest);
 	const heldOut = at(manifest, 'caseSet', 'heldOut');
 	const testbed = at(manifest, 'fingerprint', 'testbed');
 	const machine = at(manifest, 'machine');
@@ -800,7 +802,7 @@ export const conditionsOf = (manifest: Record<string, unknown>): Report['conditi
 		{
 			label: 'Expected results',
 			value: isRecord(expectations)
-				? `${text(expectations.approved, '0')} approved, ${text(expectations.draft, '0')} draft, ${text(expectations.noExpectedResult, '0')} with none (scored by category)`
+				? `${counts.verified ?? 0} verified, ${counts.unverified ?? 0} unverified, ${counts.none ?? 0} with none (scored by category)`
 				: NOT_RECORDED,
 		},
 		{
@@ -841,8 +843,7 @@ export const conditionsOf = (manifest: Record<string, unknown>): Report['conditi
 /** The one-line headline: what ran, and the three scorecard numbers. */
 const headlineOf = (run: RunFolder, set: ScoreSet): { headline: string; provisional: boolean } => {
 	const { manifest } = run;
-	const draft = Number(at(manifest, 'caseSet', 'expectations', 'draft') ?? 0);
-	const approved = Number(at(manifest, 'caseSet', 'expectations', 'approved') ?? 0);
+	const { verified, unverified } = expectationCounts(manifest);
 	const cases = Array.isArray(at(manifest, 'caseSet', 'caseIds'))
 		? (at(manifest, 'caseSet', 'caseIds') as unknown[]).length
 		: '?';
@@ -859,9 +860,9 @@ const headlineOf = (run: RunFolder, set: ScoreSet): { headline: string; provisio
 		`accuracy ${countText(set.accuracy)}, correct declines ${countText(set.correctDeclines)}, ` +
 		`speed ${set.turns ? `median ${set.turns.median} turns` : '-'}` +
 		(set.voided > 0 ? `; ${set.voided} void run(s) left out` : '');
-	const provisional = draft > 0;
+	const provisional = (unverified ?? 0) > 0;
 	const caveat = provisional
-		? ` **Provisional:** ${draft} of ${draft + approved} expected results are drafts, not yet approved by a person.`
+		? ` **Provisional:** ${unverified} of ${(unverified ?? 0) + (verified ?? 0)} expected results are unverified: Arranger and the CSV cross-check have yet to confirm them.`
 		: '';
 	return { headline: `${what}: ${numbers}.${caveat}`, provisional };
 };

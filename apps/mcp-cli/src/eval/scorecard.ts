@@ -14,6 +14,7 @@ import { runPerformance, type RunPerformance } from './performanceSummary.js';
 import {
 	at,
 	bytes,
+	expectationCounts,
 	cell,
 	integer,
 	isRecord,
@@ -234,12 +235,11 @@ export const buildScorecard = (
 				: 'THE RUNS RAN ON DIFFERENT MACHINES OR SERVING STACKS: the time rows are greyed out (†) and must not be compared.',
 		);
 	}
-	const provisional = columns.filter(
-		({ run }) => Number(at(run.manifest, 'caseSet', 'expectations', 'draft') ?? 0) > 0,
-	);
+	const isProvisional = (run: RunFolder) => (expectationCounts(run.manifest).unverified ?? 0) > 0;
+	const provisional = columns.filter(({ run }) => isProvisional(run));
 	if (provisional.length > 0) {
 		warnings.push(
-			`Provisional: ${provisional.map(({ run }) => run.evalRunId).join(', ')} scored against draft expected results, not yet approved by a person.`,
+			`Provisional: ${provisional.map(({ run }) => run.evalRunId).join(', ')} scored against unverified expected results, which Arranger and the CSV cross-check have yet to confirm.`,
 		);
 	}
 	const few = columns.filter(({ set }) => set.scored < FEW_RUNS);
@@ -500,7 +500,7 @@ export const buildScorecard = (
 			`; test bed ${short(at(manifest, 'fingerprint', 'testbed', 'snapshotSha256'))}` +
 			`; CRE instructions ${text(at(manifest, 'host', 'instructions'))}` +
 			`; case set ${short(at(manifest, 'caseSet', 'hash'))}, ${text(at(manifest, 'caseSet', 'phrasings'))} phrasing(s)` +
-			`; expected results ${text(at(manifest, 'caseSet', 'expectations', 'approved'), '0')} approved, ${text(at(manifest, 'caseSet', 'expectations', 'draft'), '0')} draft` +
+			`; expected results ${expectationCounts(manifest).verified ?? 0} verified, ${expectationCounts(manifest).unverified ?? 0} unverified` +
 			`; window ${text(at(manifest, 'model', 'contextWindow', 'configured'))}` +
 			`; hardware profile ${text(at(manifest, 'hardwareProfile'), 'none named')}` +
 			`; context split ${text(at(manifest, 'performance', 'contextSplit', 'method'))}` +
@@ -525,7 +525,7 @@ export const buildScorecard = (
 			model: text(at(run.manifest, 'model', 'model')),
 			servingStack:
 				`${text(at(run.manifest, 'model', 'servingEngine'))} ${text(at(run.manifest, 'model', 'servingVersion'), '')}`.trim(),
-			provisional: Number(at(run.manifest, 'caseSet', 'expectations', 'draft') ?? 0) > 0,
+			provisional: isProvisional(run),
 		})),
 		rows,
 		differences,

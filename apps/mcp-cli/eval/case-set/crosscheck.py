@@ -18,10 +18,11 @@ values the case says are absent really are.
 folder as Prelude's TESTBED_DATA_DIR); set TESTBED_DATA_DIR instead of --data if you prefer.
 The data is not in this repository.
 
-An expected result a person has approved (`eval approve-expectations` adds
-`approvedBy`) is compared like a draft, and `--write-drafts` never overwrites
-it, nor its `crossCheck`: an approved line changes only through another
-approval.
+A verified expected result (`eval verify-expectations` adds `verifiedOn` once
+Arranger and this cross-check agree) is compared like a draft. `--write-drafts`
+keeps it, and its `crossCheck`, while the CSVs still give the same answer; when
+they give a different one, as after a data change, it writes a new draft in its
+place, which is unverified until verified again.
 
 The SQON evaluation mirrors Elasticsearch, not SQL: a missing value fails a
 range or `in` test, and `not-in` and `not` keep records with missing values.
@@ -38,11 +39,12 @@ import duckdb
 CASE_SET_DIR = Path(__file__).resolve().parent
 DEFAULT_CASES = CASE_SET_DIR / "cases.jsonl"
 DEFAULT_DATA_DIR = Path(os.environ["TESTBED_DATA_DIR"]) if os.environ.get("TESTBED_DATA_DIR") else None
-# Written by `eval approve-expectations` beside the approved values; never part of the compared result.
-APPROVAL_KEYS = ("approvedBy", "approvedOn", "derivedFrom", "override")
+# Written by `eval verify-expectations` beside the verified values; never part of the compared result. The
+# approval keys of the command's former name are listed so an older line compares the same.
+VERIFICATION_KEYS = ("verifiedOn", "derivedFrom", "override", "approvedBy", "approvedOn")
 DRAFT_STATUS = (
-    "DRAFT: computed from the CSVs by crosscheck.py; awaiting eval bootstrap-expectations "
-    "through Arranger and review by a person"
+    "DRAFT: computed from the CSVs by crosscheck.py; unverified until eval bootstrap-expectations "
+    "derives it through Arranger and eval verify-expectations records that the two agree"
 )
 
 CATALOGUE_SOURCES = {
@@ -298,13 +300,13 @@ def draft_result(case: dict, values: dict) -> dict:
     return {"status": DRAFT_STATUS, **spec, **values}
 
 
-def is_approved(case: dict) -> bool:
-    return bool((case["expect"].get("result") or {}).get("approvedBy"))
+def is_verified(case: dict) -> bool:
+    return bool((case["expect"].get("result") or {}).get("verifiedOn"))
 
 
 def stored_values(case: dict) -> dict:
     result = case["expect"]["result"]
-    ignored = ("status", "assert", "bucketField", *APPROVAL_KEYS)
+    ignored = ("status", "assert", "bucketField", *VERIFICATION_KEYS)
     return {key: value for key, value in result.items() if key not in ignored}
 
 
@@ -331,10 +333,11 @@ def main() -> int:
             continue
         values, cross_check = evaluate(connection, arguments.data, case)
         matches = stored_values(case) == values
-        approved = is_approved(case)
-        writes = arguments.write_drafts and not approved
+        verified = is_verified(case)
+        # A verified result stays while the CSVs agree with it; a changed answer replaces it with a new draft.
+        writes = arguments.write_drafts and not (verified and matches)
         status = "written" if writes else ("ok" if matches else "DIFFERS")
-        label = " (approved)" if approved else ""
+        label = " (verified)" if verified else ""
         print(f"{status:8} {case['id']}{label}: {json.dumps(values)[:160]}")
         for warning in cross_check.get("warnings", []):
             print(f"         note: {warning}")

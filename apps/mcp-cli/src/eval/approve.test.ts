@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 
 import { DEFAULT_CASES_PATH } from '../config.js';
 
-import { planApprovals, planLines } from './approve.js';
+import { planLines, planVerifications } from './approve.js';
 import { expectationStatus, parseCaseSetText } from './cases.js';
 import { compareRuns, diffManifests } from './compare.js';
 import { pythonJson } from './pythonJson.js';
@@ -76,27 +76,26 @@ const BOOTSTRAP = [
 	derivation('agrees-keys', { primaryKeys: ['B', 'A'] }),
 ].join('\n');
 
-const plan = (options: Partial<Parameters<typeof planApprovals>[3]> = {}) =>
-	planApprovals(CASES, '/cases/cases.jsonl', BOOTSTRAP, {
+const plan = (options: Partial<Parameters<typeof planVerifications>[3]> = {}) =>
+	planVerifications(CASES, '/cases/cases.jsonl', BOOTSTRAP, {
 		bootstrapPath: '/cases/expectations/bootstrap-2026-12-15.jsonl',
 		ids: [],
 		agreeing: true,
-		reviewer: 'QA reviewer',
 		overrides: [],
 		write: false,
-		approvedOn: '2026-12-16',
+		verifiedOn: '2026-12-16',
 		...options,
 	});
 
-describe('planApprovals', () => {
-	it('approves the agreeing cases and leaves every other line byte for byte', () => {
+describe('planVerifications', () => {
+	it('verifies the agreeing cases and leaves every other line byte for byte', () => {
 		const result = plan();
 		assert.deepEqual(
 			result.plans.map(({ caseId, action }) => [caseId, action]),
 			[
-				['agrees', 'approve'],
+				['agrees', 'verify'],
 				['ans-tp53-string-partners', 'refuse'],
-				['agrees-keys', 'approve'],
+				['agrees-keys', 'verify'],
 			],
 		);
 		const before = CASES.split('\n');
@@ -106,20 +105,36 @@ describe('planApprovals', () => {
 			after.map((line, index) => line === before[index]),
 			[false, true, true, false, true],
 		);
-		const approved = parseCaseSetText(result.text, 'cases.jsonl').cases[0];
-		assert.ok(approved);
-		assert.equal(expectationStatus(approved), 'approved');
-		assert.deepEqual(approved.expect.result, {
+		const verified = parseCaseSetText(result.text, 'cases.jsonl').cases[0];
+		assert.ok(verified);
+		assert.equal(expectationStatus(verified), 'verified');
+		assert.deepEqual(verified.expect.result, {
 			total: 33,
-			approvedBy: 'QA reviewer',
-			approvedOn: '2026-12-16',
+			verifiedOn: '2026-12-16',
 			derivedFrom: {
 				bootstrapFile: 'expectations/bootstrap-2026-12-15.jsonl',
 				surfaceHash: 'f1d0',
 				snapshotSha256: '1ae3',
 			},
 		});
-		assert.equal('paramsStatus' in approved.expect, false);
+		assert.equal('paramsStatus' in verified.expect, false);
+	});
+
+	it('verifies a verified case again on a new derivation, recording the new date and bootstrap file', () => {
+		const first = plan({ agreeing: false, ids: ['agrees'] }).text;
+		const again = planVerifications(first, '/cases/cases.jsonl', derivation('agrees', { total: 33 }), {
+			bootstrapPath: '/cases/expectations/bootstrap-2026-12-18.jsonl',
+			ids: ['agrees'],
+			agreeing: false,
+			overrides: [],
+			write: false,
+			verifiedOn: '2026-12-18',
+		});
+		const [only] = again.plans;
+		assert.equal(only?.action, 'verify');
+		const result = parseCaseSetText(again.text, 'cases.jsonl').cases[0]?.expect.result;
+		assert.equal(result?.verifiedOn, '2026-12-18');
+		assert.equal(result?.derivedFrom?.bootstrapFile, 'expectations/bootstrap-2026-12-18.jsonl');
 	});
 
 	it('writes the primary keys of an unsorted case as a sorted set, as crosscheck.py does', () => {
@@ -136,14 +151,14 @@ describe('planApprovals', () => {
 		assert.equal(refused.text, CASES);
 		const overridden = plan({ agreeing: false, overrides: ['disagrees'] });
 		const [only] = overridden.plans;
-		assert.equal(only?.action, 'approve');
+		assert.equal(only?.action, 'verify');
 		const result = parseCaseSetText(overridden.text, 'cases.jsonl').cases[1]?.expect.result;
 		assert.equal(result?.total, 12);
 		assert.match(result?.override ?? '', /disagrees with its cross-check on total/);
 	});
 
 	it('refuses a case whose derivation is stale', () => {
-		const stale = planApprovals(
+		const stale = planVerifications(
 			CASES,
 			'/cases/cases.jsonl',
 			derivation('agrees', { total: 33 }, { catalogue: 'expression' }),
@@ -151,7 +166,6 @@ describe('planApprovals', () => {
 				bootstrapPath: '/cases/expectations/b.jsonl',
 				ids: ['agrees'],
 				agreeing: false,
-				reviewer: 'r',
 				overrides: ['agrees'],
 				write: false,
 			},
@@ -163,8 +177,8 @@ describe('planApprovals', () => {
 
 	it('prints the current value and the value to be written', () => {
 		const lines = planLines(plan(), false).join('\n');
-		assert.match(lines, /APPROVE agrees\n {2}result, now: {5}\{"status":"DRAFT/);
-		assert.match(lines, /Would approve 2 case\(s\): agrees, agrees-keys/);
+		assert.match(lines, /VERIFY agrees\n {2}result, now: {5}\{"status":"DRAFT/);
+		assert.match(lines, /Would verify 2 case\(s\): agrees, agrees-keys/);
 		assert.match(lines, /Dry run: nothing written/);
 	});
 });

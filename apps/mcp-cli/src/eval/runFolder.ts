@@ -97,3 +97,21 @@ export const cell = (text: string): string => text.replaceAll('|', '\\|').replac
 
 export const short = (hash: unknown, length = 12): string =>
 	typeof hash === 'string' && hash !== '' ? hash.replace(/^sha256:/, '').slice(0, length) : 'not recorded';
+
+/**
+ * A run's expected results by state: verified, unverified, or none (scored by category). Manifests before version 4
+ * named the first two `approved` and `draft`.
+ */
+export const expectationCounts = (manifest: Record<string, unknown>) => {
+	const counts = at(manifest, 'caseSet', 'expectations');
+	const number = (key: string, old: string) => {
+		const value = at(counts, key) ?? at(counts, old);
+		return typeof value === 'number' ? value : null;
+	};
+	return {
+		recorded: isRecord(counts),
+		verified: number('verified', 'approved'),
+		unverified: number('unverified', 'draft'),
+		none: number('noExpectedResult', 'noExpectedResult'),
+	};
+};

@@ -22,7 +22,8 @@ import { GET_CATALOGUE_FIELDS, LIST_CATALOGUES } from './trajectory.js';
 
 // 3: `machine` and `performance` (§ 3.4): hardware, the serving stack, model memory, timing sources, the context
 // split method, staticSurfaceTokens and the run's time and context figures.
-export const MANIFEST_VERSION = 3;
+// 4: expected results counted as verified and unverified (formerly approved and draft).
+export const MANIFEST_VERSION = 4;
 
 type ModuleIdentity = { name: string; version: string; distSha256: string };
 
@@ -155,8 +156,8 @@ export type ManifestInput = {
 		phrasings: number;
 		selection: CaseSelection;
 		heldOutSkipped: string[];
-		/** The cases run, by whether their expected result is approved, a draft, or absent (negative cases). */
-		expectations: { approved: string[]; draft: string[]; none: string[] };
+		/** The cases run, by whether their expected result is verified, unverified, or absent (negative cases). */
+		expectations: { verified: string[]; unverified: string[]; none: string[] };
 	};
 	records: readonly EvalRecord[];
 	/** The tokenize endpoint the run found, or why each split is estimated. */
@@ -189,10 +190,10 @@ export const buildManifest = async (input: ManifestInput) => {
 		warnings.push(`The model was loaded with a smaller window than LLM_CONTEXT_LENGTH: ${reported.join(', ')}.`);
 	}
 	const { expectations } = input.caseSet;
-	if (expectations.draft.length > 0) {
+	if (expectations.unverified.length > 0) {
 		warnings.push(
-			`${expectations.draft.length} case(s) score against draft expectations, not approved by a person ` +
-				`(eval approve-expectations): ${expectations.draft.join(', ')}.`,
+			`${expectations.unverified.length} case(s) score against unverified expected results, which Arranger and ` +
+				`the CSV cross-check have yet to confirm (eval verify-expectations): ${expectations.unverified.join(', ')}.`,
 		);
 	}
 	if (!input.testbed.snapshotSha256) {
@@ -214,7 +215,7 @@ export const buildManifest = async (input: ManifestInput) => {
 		warnings.push(`The model digest changed during the run: ${digests.join(', ')}.`);
 	}
 
-	const { approved, draft, none } = expectations;
+	const { verified, unverified, none } = expectations;
 	return {
 		manifestVersion: MANIFEST_VERSION,
 		evalRunId: input.evalRunId,
@@ -303,11 +304,11 @@ export const buildManifest = async (input: ManifestInput) => {
 				skipped: input.caseSet.heldOutSkipped,
 			},
 			expectations: {
-				approved: approved.length,
-				draft: draft.length,
+				verified: verified.length,
+				unverified: unverified.length,
 				noExpectedResult: none.length,
-				approvedIds: approved,
-				draftIds: draft,
+				verifiedIds: verified,
+				unverifiedIds: unverified,
 			},
 		},
 		// The machine that served the model; anything unreadable is "not recorded".

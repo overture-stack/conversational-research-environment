@@ -1,11 +1,12 @@
 /**
- * `mcp-cli eval`: `run`, `bootstrap-expectations`, `approve-expectations`, `compare`, `report` and `scorecard`.
+ * `mcp-cli eval`: `run`, `bootstrap-expectations`, `verify-expectations`, `compare`, `report` and `scorecard`.
  * `chat`, `eval judge` and `eval agreement` are not built yet.
  *
  *   npm run eval -w apps/mcp-cli -- run
  *   npm run eval -w apps/mcp-cli -- bootstrap-expectations
- *   npm run eval -w apps/mcp-cli -- approve-expectations <bootstrap file> [case ids] [--agreeing] --reviewer <name>
+ *   npm run eval -w apps/mcp-cli -- verify-expectations <bootstrap file> [case ids] [--agreeing]
  *       [--override <case id>]... [--write]
+ *   (`approve-expectations` is the same command's former name, still accepted; its `--reviewer` is ignored.)
  *   npm run eval -w apps/mcp-cli -- compare <run A folder> <run B folder>
  *   npm run eval -w apps/mcp-cli -- report <run folder>
  *   npm run eval -w apps/mcp-cli -- scorecard <run folder>... [--out <folder>] [--thresholds <file>]
@@ -16,7 +17,7 @@
 import { parseArgs } from 'node:util';
 
 import { DEFAULT_THRESHOLDS_PATH, type EvalConfig, loadConfig } from './config.js';
-import { evalApproveExpectations } from './eval/approve.js';
+import { evalVerifyExpectations } from './eval/approve.js';
 import { evalBootstrapExpectations } from './eval/bootstrapExpectations.js';
 import { evalCompare } from './eval/compare.js';
 import { evalReport } from './eval/report.js';
@@ -27,7 +28,7 @@ const USAGE = [
 	'Usage:',
 	'  mcp-cli eval run',
 	'  mcp-cli eval bootstrap-expectations',
-	'  mcp-cli eval approve-expectations <bootstrap file> [case ids...] [--agreeing] --reviewer <name>',
+	'  mcp-cli eval verify-expectations <bootstrap file> [case ids...] [--agreeing]',
 	'      [--override <case id>]... [--write]',
 	'  mcp-cli eval compare <run A folder> <run B folder>',
 	'  mcp-cli eval report <run folder>',
@@ -36,13 +37,14 @@ const USAGE = [
 
 const PLANNED = ['judge', 'agreement'];
 
-const approve = async (config: EvalConfig, args: string[]) => {
+const verify = async (config: EvalConfig, args: string[]) => {
 	const { values, positionals } = parseArgs({
 		args,
 		allowPositionals: true,
 		options: {
 			agreeing: { type: 'boolean', default: false },
 			override: { type: 'string', multiple: true, default: [] },
+			// Accepted from callers of the command's former name, approve-expectations; nothing records a reviewer now.
 			reviewer: { type: 'string', default: '' },
 			write: { type: 'boolean', default: false },
 		},
@@ -51,11 +53,10 @@ const approve = async (config: EvalConfig, args: string[]) => {
 	if (!bootstrapPath) {
 		throw new Error(`Name the bootstrap results file.\n${USAGE}`);
 	}
-	await evalApproveExpectations(config, {
+	await evalVerifyExpectations(config, {
 		bootstrapPath,
 		ids,
 		agreeing: values.agreeing,
-		reviewer: values.reviewer,
 		overrides: values.override,
 		write: values.write,
 	});
@@ -95,12 +96,13 @@ const scorecard = async (config: EvalConfig, args: string[]) => {
 };
 
 const COMMANDS: Record<string, (config: EvalConfig, args: string[]) => Promise<unknown>> = {
-	'approve-expectations': approve,
+	'approve-expectations': verify,
 	'bootstrap-expectations': (config) => evalBootstrapExpectations(config),
 	compare,
 	report,
 	run: (config) => evalRun(config),
 	scorecard,
+	'verify-expectations': verify,
 };
 
 const [command, subcommand = '', ...rest] = process.argv.slice(2);

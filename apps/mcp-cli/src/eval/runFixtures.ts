@@ -207,7 +207,7 @@ export const fixtureManifest = (
 		model?: string;
 		instructions?: 'on' | 'off';
 		snapshot?: string;
-		draft?: number;
+		unverified?: number;
 		machine?: Record<string, unknown> | null;
 		split?: 'estimated' | 'measured' | 'not recorded';
 		runId?: string;
@@ -218,11 +218,11 @@ export const fixtureManifest = (
 		model = 'gemma4:e4b',
 		instructions = 'on',
 		snapshot = 'a'.repeat(64),
-		draft = 0,
+		unverified = 0,
 		split = 'estimated',
 	} = over;
 	return {
-		manifestVersion: 3,
+		manifestVersion: 4,
 		evalRunId: over.runId ?? 'fixture',
 		startedAt: at,
 		finishedAt: at,
@@ -265,11 +265,11 @@ export const fixtureManifest = (
 			filters: { includeHeldOut: false },
 			heldOut: { included: false, skipped: [] },
 			expectations: {
-				approved: 1 - Math.min(1, draft),
-				draft,
+				verified: 1 - Math.min(1, unverified),
+				unverified,
 				noExpectedResult: 3,
-				approvedIds: [],
-				draftIds: [],
+				verifiedIds: [],
+				unverifiedIds: [],
 			},
 		},
 		...(over.hardwareProfile !== undefined && { hardwareProfile: over.hardwareProfile }),

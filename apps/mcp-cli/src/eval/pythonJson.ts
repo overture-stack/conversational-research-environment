@@ -1,6 +1,6 @@
 // JSON written the way Python's `json.dumps(value, ensure_ascii=False)` writes it: `, ` and `: ` separators,
 // non-ASCII characters as they are, and Python's float format. `crosscheck.py` writes `cases.jsonl` that way, so a
-// line `eval approve-expectations` rewrites keeps the file's style, and its diff shows only what changed.
+// line `eval verify-expectations` rewrites keeps the file's style, and its diff shows only what changed.
 
 /** A finite number as Python's `repr` gives it, for an integer read from JSON or a float. */
 const pythonNumber = (value: number): string => {

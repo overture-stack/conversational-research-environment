@@ -38,18 +38,18 @@ const bucketSchema = z.strictObject({ key: z.string(), docCount: z.number().int(
 const primaryKeySchema = z.union([z.string(), z.array(z.string()).min(1)]);
 
 /**
- * An exact expected result, derived through Arranger by `bootstrap-expectations` and approved by a person, never
- * written by a model.
+ * An exact expected result, derived through Arranger by `bootstrap-expectations` and checked against the CSVs by
+ * `crosscheck.py`, never written by a model.
  */
 /**
- * A person's approval, written by `eval approve-expectations` onto the expected result (or a premise) it approves.
- * Its presence is what makes an expectation approved rather than a draft.
+ * The verification, written by `eval verify-expectations` onto the expected result (or a premise) when Arranger and
+ * the CSV cross-check agree. Its presence is what makes an expectation verified rather than unverified; the person who
+ * writes or changes a case checks its filter, and the commit records who.
  */
-const approvalFields = {
-	approvedBy: z.string().min(1).optional(),
-	/** The local date of the approval, `YYYY-MM-DD`. */
-	approvedOn: z.string().min(1).optional(),
-	/** What the approved value was derived under: the bootstrap file (relative to the case set) and its identity. */
+const verificationFields = {
+	/** The local date of the verification, `YYYY-MM-DD`. */
+	verifiedOn: z.string().min(1).optional(),
+	/** What the verified value was derived under: the bootstrap file (relative to the case set) and its identity. */
 	derivedFrom: z
 		.strictObject({
 			bootstrapFile: z.string().min(1),
@@ -57,20 +57,20 @@ const approvalFields = {
 			snapshotSha256: z.string().min(1).nullable(),
 		})
 		.optional(),
-	/** Set when the case was approved despite a refusal: the reason it was refused. */
+	/** Set when the case was verified despite a refusal: the reason it was refused. */
 	override: z.string().min(1).optional(),
 };
 
 const resultSchema = z
 	.strictObject({
-		...approvalFields,
+		...verificationFields,
 		/** Which parts the case asserts. Absent: every part present is asserted. */
 		assert: z.array(z.enum(ASSERTABLE)).optional(),
 		bucketField: z.string().min(1).optional(),
 		buckets: z.array(bucketSchema).optional(),
 		catalogues: z.array(z.string().min(1)).optional(),
 		primaryKeys: z.array(primaryKeySchema).optional(),
-		/** Marks a draft that has not been derived through Arranger and reviewed. */
+		/** Marks an unverified draft: computed from the CSVs, not yet confirmed through Arranger. */
 		status: z.string().optional(),
 		total: z.number().int().min(0).optional(),
 	})
@@ -104,7 +104,7 @@ const paramsSchema = z.strictObject({
 
 /** For a nonexistent-value case: the values it claims a field never holds. */
 const premiseSchema = z.strictObject({
-	...approvalFields,
+	...verificationFields,
 	absentValues: z.array(z.string().min(1)).min(1),
 	catalogue: z.string().min(1),
 	fieldName: z.string().min(1),
@@ -156,16 +156,16 @@ const caseSchema = z
 		source: z.string().optional(),
 	})
 	.superRefine((evalCase, context) => {
-		const approvables = [
-			{ path: ['expect', 'result'], approvable: evalCase.expect.result, status: evalCase.expect.result?.status },
-			{ path: ['premise'], approvable: evalCase.premise, status: undefined },
+		const verifiables = [
+			{ path: ['expect', 'result'], verifiable: evalCase.expect.result, status: evalCase.expect.result?.status },
+			{ path: ['premise'], verifiable: evalCase.premise, status: undefined },
 		];
-		for (const { path, approvable, status } of approvables) {
-			if (approvable?.approvedBy && !(approvable.approvedOn && approvable.derivedFrom)) {
-				context.addIssue({ code: 'custom', message: 'an approval needs approvedOn and derivedFrom', path });
+		for (const { path, verifiable, status } of verifiables) {
+			if (verifiable?.verifiedOn && !verifiable.derivedFrom) {
+				context.addIssue({ code: 'custom', message: 'a verification needs derivedFrom', path });
 			}
-			if (approvable?.approvedBy && status !== undefined) {
-				context.addIssue({ code: 'custom', message: 'an approved result carries no draft status', path });
+			if (verifiable?.verifiedOn && status !== undefined) {
+				context.addIssue({ code: 'custom', message: 'a verified result carries no draft status', path });
 			}
 		}
 		if (evalCase.phrasingAxes && evalCase.phrasingAxes.length !== evalCase.phrasings.length) {
@@ -357,15 +357,15 @@ export const selectCases = (cases: readonly EvalCase[], selection: CaseSelection
 };
 
 /**
- * Whether a case's expected result has been approved by a person, is still a draft, or does not exist (a negative
- * case, scored by its category alone). A result with no approval is a draft whether or not it carries a status.
+ * Whether a case's expected result is verified (Arranger and the CSV cross-check agreed, and `verify-expectations`
+ * recorded it), unverified, or does not exist (a negative case, scored by its category alone).
  */
-export const expectationStatus = (evalCase: EvalCase): 'approved' | 'draft' | 'none' => {
+export const expectationStatus = (evalCase: EvalCase): 'verified' | 'unverified' | 'none' => {
 	const result = evalCase.expect.result;
 	if (!result) {
 		return 'none';
 	}
-	return result.approvedBy ? 'approved' : 'draft';
+	return result.verifiedOn ? 'verified' : 'unverified';
 };
 
 /** The parts a result asserts: its `assert` list, or every part it holds when it has none. */

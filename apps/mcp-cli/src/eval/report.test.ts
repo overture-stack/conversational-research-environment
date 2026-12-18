@@ -287,13 +287,13 @@ describe('eval report', () => {
 		assert.deepEqual(JSON.parse(json).headline, report.headline);
 	});
 
-	it('says plainly when expectations are drafts, so the run is provisional', async () => {
+	it('says plainly when expected results are unverified, so the run is provisional', async () => {
 		const run = await loadRunFolder(
-			await writeRunFolder('draft', fixtureManifest({ draft: 1 }), await standardRecords()),
+			await writeRunFolder('draft', fixtureManifest({ unverified: 1 }), await standardRecords()),
 		);
 		const report = buildReport(run);
 		assert.equal(report.provisional, true);
-		assert.match(report.headline, /\*\*Provisional:\*\* 1 of 1 expected results are drafts/);
+		assert.match(report.headline, /\*\*Provisional:\*\* 1 of 1 expected results are unverified/);
 	});
 
 	it('says "not recorded" for a run from before performance recording', async () => {

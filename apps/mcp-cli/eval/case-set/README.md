@@ -1,6 +1,6 @@
 # Case set: Drug Discovery test data (Aim 1 internal QA, overture-stack/admin#310)
 
-For whoever reviews the expected results before the first scored run, and for whoever builds `eval`. After reading, the reviewer settles the open items below and signs off each expected result once `eval bootstrap-expectations` has derived it through Arranger, with `eval approve-expectations` (see `apps/mcp-cli/README.md`), which records the approval on the case.
+For whoever reviews the expected results before the first scored run, and for whoever builds `eval`. After reading, the reviewer settles the open items below. Each expected result is verified once `eval bootstrap-expectations` has derived it through Arranger and it agrees with the CSV cross-check: `eval verify-expectations` (see `apps/mcp-cli/README.md`) records that on the case.
 
 **Every expected result here is a draft.** The platform testing plan (`overture-stack/arranger/.dev/docs/mcp-platform-testing.md`, §4.1 and §4.2) derives expected results by running an acceptable SQON through Arranger, and a person reviews them. Nothing here has been through Arranger. The numbers come from the CSV files the test bed was loaded from (the Drug Discovery test-data folder, not in this repository; the same folder as Prelude's `TESTBED_DATA_DIR`), computed by `crosscheck.py`, and serve as the cross-check against that derivation. The phrasings, SQONs and rubrics were drafted by a model and need the same review.
 
@@ -12,7 +12,7 @@ For whoever reviews the expected results before the first scored run, and for wh
 | `crosscheck.py` | Evaluates each answerable case's acceptable SQONs against the CSVs and compares or writes the draft results; checks each negative case's `premise` |
 | `README.md` | This file |
 
-Run from this folder, with `uv`, pointing it at the test data (`--data <dir>`, or `TESTBED_DATA_DIR`): `uv run crosscheck.py --data <dir>` compares the stored expected results, drafts and approved alike, with the CSVs and exits 1 on any difference; add `--write-drafts` to recompute the drafts and write them back. It never overwrites an approved result, or its `crossCheck`. **Held-out cases:** this folder is in the repository, so the held-out questions are visible to anyone who reads it; they stay unseen by the models under test, which is what holding them out protects. A full run takes about 25 seconds, mostly streaming the 13.7 million STRING rows.
+Run from this folder, with `uv`, pointing it at the test data (`--data <dir>`, or `TESTBED_DATA_DIR`): `uv run crosscheck.py --data <dir>` compares the stored expected results, unverified and verified alike, with the CSVs and exits 1 on any difference; add `--write-drafts` to recompute the drafts and write them back. A verified result stays while the CSVs give the same answer; a changed answer replaces it with a new, unverified draft. **Held-out cases:** this folder is in the repository, so the held-out questions are visible to anyone who reads it; they stay unseen by the models under test, which is what holding them out protects. A full run takes about 25 seconds, mostly streaming the 13.7 million STRING rows.
 
 ## Coverage
 
@@ -60,7 +60,7 @@ Each intent has 3 to 5 phrasings, and `phrasingAxes` says what each one varies, 
 | `premise` | For a nonexistent-value case, the values it claims are absent, checked by `crosscheck.py` |
 | `crossCheck` | What `crosscheck.py` found beyond the draft: totals per acceptable SQON, distinct primary keys, buckets under both aggregation settings, warnings |
 | `expect.result.status`, `.assert`, `.bucketField` | Marks the draft, says which parts of the result the case asserts, and which field the buckets are on |
-| `expect.result.approvedBy`, `.approvedOn`, `.derivedFrom`, `.override` (also on `premise`) | Written by `eval approve-expectations` in place of `status`: who approved it (a role), when, the bootstrap file and server and test-bed hashes it was derived under, and the refusal an override set aside |
+| `expect.result.verifiedOn`, `.derivedFrom`, `.override` (also on `premise`) | Written by `eval verify-expectations` in place of `status`: when it was verified, the bootstrap file and server and test-bed hashes it was derived under, and the refusal an override set aside |
 | `expect.paramsStatus` | Marks the `params` as assumed; §4.2 says `bootstrap-expectations` writes them |
 | `expect.params.sort` | Proposed: see open item 2 |
 

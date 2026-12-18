@@ -211,7 +211,7 @@ So one server's slow check delays the others without using up their time, and en
 
 **Memory budget**, assuming one host per process: one call's main-process peak plus the worker is about 0.5 GB plus 736 MB for an Arranger-shaped response. For a 128 MiB response of objects keyed by an array index, which holds about 21 MB of heap per MiB once parsed, it is about 2.8 GB plus 736 MB, leaving about 0.5 GB of the 4 GB region for the rest of the app. The defaults are also the ceilings, and `.dev/tech-debt.md` tracks this.
 
-**Tested in** `validationWorker.test.ts` (time and heap limits, refusing a result too large to check, the queue, schemas kept apart, aborts, closing, replacing the worker, the worker's options and SDK version) and `client.test.ts` (a slow check ending as `output_invalid`, a caller's abort during a check).
+**Tested in** `validationWorker.test.ts` (time and heap limits, the heap estimate's charges for objects and index keys, refusing a result too large to check, the queue, schemas kept apart, aborts, closing, replacing the worker, the worker's options and SDK version) and `client.test.ts` (a slow check ending as `output_invalid`, a caller's abort during a check).
 
 ## Bounding responses
 

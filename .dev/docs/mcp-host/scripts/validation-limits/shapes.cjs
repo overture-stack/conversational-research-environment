@@ -72,7 +72,7 @@ const SHAPES = {
 			id: hit,
 		})),
 	}),
-	// `n` empty objects, one every 3 characters, which any server can send: the costliest heap per character measured.
+	// `n` empty objects, one every 3 characters, which any server can send.
 	empty: (_script, n) => ({ ...envelope, hits: Array.from({ length: n }, () => ({})) }),
 	// `n` empty arrays, also one every 3 characters.
 	arrays: (_script, n) => ({ ...envelope, aggregations: { values: Array.from({ length: n }, () => []) } }),

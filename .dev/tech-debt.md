@@ -66,14 +66,23 @@ The message reaches host-core's `tool_call_end` event whole, as the outcome (`mo
 
 ## modules/mcp-host-core
 
-### Trim the exported surface before `mcp-host-core` is published
+### A consumer can't recognize the SDK's errors from connecting
 
-**File:** `modules/mcp-host-core/src/index.ts`
-**Severity:** low until the module is published
+**File:** `modules/mcp-client/src/client.ts` (`McpClient.connect`), `modules/mcp-host-core/src/index.ts`
+**Severity:** must be settled before the app first connects with a person's credentials
 **Kind:** API surface
-**Issue:** The index exports helpers a consumer rarely needs, such as `TOOL_MESSAGES`, `reduceToolName`, `carriedLabel` and `MAX_ERROR_BODY_CHARS`, and every public vocabulary in `constants.ts`, from `EVENT_TYPES` to `LEFT_OUT_REASONS`. If the MCP host plan's question 3 settles on `apps/mcp-eval` with a published, pinned host-core, every export becomes API whose change needs a new major version.
-**Fix:** Before the first publish, keep what `chat`, `eval` and the CRE main process actually import, and move the rest out of the index.
-**Standalone:** no; decide with the plan's question 3, before host-core is first published
+**Issue:** `McpClient.connect`, and through it `McpHost.create`, throws whatever the SDK throws when connecting fails, such as its `UnauthorizedError` for a refused credential. The app needs to tell a refused credential from other failures, to ask the person to sign in again. Neither module exports the SDK's error classes, so the app can't without depending on the SDK itself, and `AGENTS.md`'s dependency rule has each app depend on `mcp-host-core` alone.
+**Fix:** Decide which failures the app must tell apart. Then either re-export those SDK classes from both indexes, adding them to each `index.test.ts`, or have `mcp-client` throw its own errors for them, so the SDK's classes stay out of host-core's API.
+**Standalone:** no; decide with connecting with a person's credentials ([MCP host: connection authentication](docs/mcp-host/connections.md))
+
+### Host-core's public types have no `types.ts`
+
+**File:** `modules/mcp-host-core/src/` (`events.ts`, `provider.ts`, `options.ts`, `answers.ts`, `state.ts` and others)
+**Severity:** low
+**Kind:** module structure
+**Issue:** agentics' `module-structure.md` says a module with types in its public surface keeps them in a `types.ts` holding no runtime code. Host-core's public types sit in the files of the code using them, several of which hold runtime code too, such as `options.ts` with `validateOptions`.
+**Fix:** Move the exported types into `src/types.ts`, importing any runtime value they derive from, such as `typeof EVENT_TYPES`, as a type only. Make it a commit of its own, since every file importing one of the types changes. `index.test.ts`'s lists stay as they are.
+**Standalone:** yes
 
 ### Responses from the model endpoint must have a size limit
 

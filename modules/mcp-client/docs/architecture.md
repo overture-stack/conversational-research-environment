@@ -63,6 +63,7 @@ flowchart LR
 | `validationProtocol.ts`     | The messages between the worker and the main thread.                                                                                                                              |
 | `surface.ts`                | Building the snapshot from named fields, canonical JSON, and the SHA-256 hash.                                                                                                    |
 | `types.ts`                  | `InputResolver`, `InputQuestion`, `RoundInfo`, `CallOptions`, `Fetch`, and the SDK types re-exported for hosts.                                                                   |
+| `index.ts`                  | The public surface, with every export listed by name. `index.test.ts` pins its values and types, so a change to the surface changes that test too.                                |
 
 **Not in this module:** models, tool-name namespacing, approvals, event formatting, retries, the timer on waiting for a person, and anything specific to Arranger. Those belong to the host.
 

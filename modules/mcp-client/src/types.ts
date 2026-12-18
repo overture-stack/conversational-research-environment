@@ -7,7 +7,6 @@ export type {
 	DiscoverResult,
 	ElicitResult,
 	GetPromptResult,
-	Implementation,
 	ListPromptsResult,
 	ListResourcesResult,
 	ListResourceTemplatesResult,
@@ -16,7 +15,6 @@ export type {
 	ReadResourceResult,
 	Resource,
 	ResourceTemplateType,
-	ResponseCacheStore,
 	ServerCapabilities,
 	Tool,
 } from '@modelcontextprotocol/client';

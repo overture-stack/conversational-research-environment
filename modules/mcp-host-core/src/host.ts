@@ -50,7 +50,8 @@ export class McpHost {
 	 * `ServerSetError` when a server not flagged `containsOnlyOpenData` shares the conversation with another, a server
 	 * would join one holding another server's restricted data, or a saved conversation holding restricted data or
 	 * carried content would gain a server, including a key that now reaches another endpoint (see `identifyEndpoint`).
-	 * After that, whatever connecting throws, once any server already connected is closed.
+	 * After that, whatever connecting throws, once any server already connected is closed, including
+	 * `ResponseTooLargeError` (also a `TypeError`) when a server's response passes its `maxResponseBytes`.
 	 */
 	static async create(options: McpHostOptions, signal?: AbortSignal): Promise<McpHost> {
 		validateOptions(options);

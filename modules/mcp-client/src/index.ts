@@ -9,7 +9,7 @@ export {
 	type SurfaceChangeKind,
 	type SurfaceRecord,
 } from './client.js';
-export { DEFAULT_MAX_ROUNDS, STATE_ONLY_ROUND_PAUSE_MS } from './confirmationLoop.js';
+export { DEFAULT_MAX_ROUNDS } from './confirmationLoop.js';
 export {
 	assertHttpScheme,
 	DEFAULT_MAX_RESPONSE_BYTES,
@@ -40,4 +40,25 @@ export {
 	type SurfaceSnapshot,
 	toSurfaceSnapshot,
 } from './surface.js';
-export type * from './types.js';
+export type {
+	AuthProvider,
+	CallOptions,
+	CallToolResult,
+	DiscoverResult,
+	ElicitResult,
+	Fetch,
+	GetPromptResult,
+	InputQuestion,
+	InputResolver,
+	ListPromptsResult,
+	ListResourcesResult,
+	ListResourceTemplatesResult,
+	ListToolsResult,
+	Prompt,
+	ReadResourceResult,
+	Resource,
+	ResourceTemplateType,
+	RoundInfo,
+	ServerCapabilities,
+	Tool,
+} from './types.js';

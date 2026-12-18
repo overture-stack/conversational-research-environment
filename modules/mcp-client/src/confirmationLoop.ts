@@ -11,7 +11,7 @@ import { type InputResolver, type RoundInfo } from './types.js';
 export const DEFAULT_MAX_ROUNDS = 10;
 
 /** The pause before resending a round without questions, as in the SDK. */
-export const STATE_ONLY_ROUND_PAUSE_MS = 250;
+const STATE_ONLY_ROUND_PAUSE_MS = 250;
 
 /**
  * Sends one request leg.

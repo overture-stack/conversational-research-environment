@@ -82,7 +82,10 @@ export type McpHostOptions = {
 	toolResultMaxChars?: number;
 	/** Receives every event. Anything it throws is ignored. */
 	onEvent: (event: HostEvent) => void;
-	/** Receives errors a server's client raises outside any call. Anything it throws is ignored. */
+	/**
+	 * Receives errors a server's client raises outside any call, such as one naming `maxResponseBytes` when a change
+	 * notification passes it. Anything it throws is ignored.
+	 */
 	onServerError?: (server: string, error: Error) => void;
 	/** A saved state to continue from. */
 	state?: unknown;

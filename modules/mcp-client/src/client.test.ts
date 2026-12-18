@@ -26,7 +26,7 @@ import {
 	type SurfaceChange,
 	type SurfaceRecord,
 } from './client.js';
-import { UnsupportedSchemeError } from './fetch.js';
+import { MAX_RESPONSE_BYTES_CEILING, ResponseTooLargeError, UnsupportedSchemeError } from './fetch.js';
 import { type Fetch, type InputQuestion, type InputResolver, type RoundInfo } from './types.js';
 
 const accept: InputResolver = async () => ({ action: 'accept', content: { confirm: true } });
@@ -254,6 +254,47 @@ suite('McpClient against an in-process server', () => {
 
 			assert.equal(outcome.outcome, 'result');
 			assert.equal(outcome.result.isError, true);
+		});
+
+		test('ends a check past its time limit as output_invalid, and the next call still runs', async () => {
+			const limited = await connect(server, { outputValidationTimeoutMs: 200 });
+			try {
+				const started = performance.now();
+				const outcome = await limited.callTool('call-14', 'backtracking_output');
+				const ms = performance.now() - started;
+				const next = await limited.callTool('call-15', 'bad_output');
+
+				assert.equal(outcome.outcome, 'output_invalid');
+				assert.match(outcome.message, /outputValidationTimeoutMs \(200 ms\)/);
+				assert.ok(ms < 1_500, `${Math.round(ms)} ms`);
+				assert.equal(next.outcome, 'output_invalid');
+				assert.match(next.message, /output schema/);
+			} finally {
+				await limited.close();
+			}
+		});
+
+		test('reports a caller’s abort during the check as cancelled', async () => {
+			const aborting = new AbortController();
+			const call = client.callTool('call-16', 'backtracking_output', {}, { signal: aborting.signal });
+			setTimeout(() => aborting.abort(), 100);
+
+			assert.equal((await call).outcome, 'cancelled');
+		});
+	});
+
+	suite('validation options', () => {
+		test('refuses a time limit or heap that is not a whole number in range', async () => {
+			const refused: Partial<McpClientOptions>[] = [
+				{ outputValidationTimeoutMs: 0 },
+				{ outputValidationTimeoutMs: 1.5 },
+				{ outputValidationMaxHeapMb: 0 },
+				{ outputValidationMaxHeapMb: 1_025 },
+			];
+
+			for (const options of refused) {
+				await assert.rejects(connect(server, options), RangeError, JSON.stringify(options));
+			}
 		});
 	});
 
@@ -789,4 +830,310 @@ suite('a given fetch', () => {
 			assert.equal(outcome.kind, 'unknown');
 			assert.equal(outcome.message, 'a bug in the given fetch');
 		}));
+});
+
+suite('a response size limit', () => {
+	const LIMIT = 64 * 1024;
+	const TIMEOUT_MS = 3_000;
+	/** Well inside the timeout, so an answer this fast came from the refusal, not from waiting it out. */
+	const PROMPTLY_MS = 1_500;
+	const limited: Partial<McpClientOptions> = { maxResponseBytes: LIMIT, requestTimeoutMs: TIMEOUT_MS };
+	/** For a test that runs the 3 s `slow` tool, which `TIMEOUT_MS` would end. */
+	const limitedSlow: Partial<McpClientOptions> = { ...limited, requestTimeoutMs: 10_000 };
+
+	const encoder = new TextEncoder();
+	const sseHeaders = { 'content-type': 'text/event-stream' };
+	const notice = '{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":1}}';
+
+	/** Runs `work`, returning what it resolved with and how long it took. */
+	const timed = async <T>(work: () => Promise<T>): Promise<{ value: T; ms: number }> => {
+		const started = performance.now();
+		const value = await work();
+		return { value, ms: performance.now() - started };
+	};
+
+	/** The `Mcp-Method` header of a request, as the SDK sets it. */
+	const mcpMethodOf = (init: RequestInit | undefined) => new Headers(init?.headers).get('mcp-method');
+
+	/**
+	 * The server's own `subscriptions/listen` stream, cut after its acknowledgement of the subscription, which
+	 * connecting waits for, and continued by `then`. The server itself never sends an event an id.
+	 */
+	const listenStream = async (
+		input: string,
+		init: RequestInit | undefined,
+		then: (controller: ReadableStreamDefaultController<Uint8Array>) => void,
+	): Promise<Response> => {
+		const reader = (await globalThis.fetch(input, init)).body?.getReader();
+		return new Response(
+			new ReadableStream<Uint8Array>({
+				start: async (controller) => {
+					const acknowledgement = await reader?.read();
+					if (acknowledgement?.value) {
+						controller.enqueue(acknowledgement.value);
+					}
+					then(controller);
+				},
+				cancel: (reason) => reader?.cancel(reason),
+			}),
+			{ headers: sseHeaders },
+		);
+	};
+
+	for (const as of ['json', 'event-stream'] as const) {
+		test(`refuses an oversized answer to the first request while connecting, sent as ${as}, and closes the connection`, () =>
+			withServer({ endless: { method: 'server/discover', as } }, async (server) => {
+				const { value: error, ms } = await timed(() =>
+					connect(server, limited).catch((caught: unknown) => caught),
+				);
+
+				assert.ok(error instanceof ResponseTooLargeError, String(error));
+				assert.ok(ms < PROMPTLY_MS, `${Math.round(ms)} ms`);
+				await until(() => server.endless.length > 0 && server.endless.every(({ closed }) => closed));
+			}));
+
+		test(`refuses an oversized tools/list while connecting, sent as ${as}, and closes the connection`, () =>
+			withServer({ endless: { method: 'tools/list', as } }, async (server) => {
+				const { value: error, ms } = await timed(() =>
+					connect(server, limited).catch((caught: unknown) => caught),
+				);
+
+				assert.ok(error instanceof ResponseTooLargeError, String(error));
+				assert.ok(ms < PROMPTLY_MS, `${Math.round(ms)} ms`);
+				await until(() => server.endless.length > 0 && server.endless.every(({ closed }) => closed));
+			}));
+
+		test(`refuses an oversized tools/list on a refresh, sent as ${as}, keeping the previous surface`, async () => {
+			const options: TestServerOptions = {};
+			await withServer(options, async (server) => {
+				const client = await connect(server, limited);
+				const before = client.surface;
+				try {
+					options.endless = { method: 'tools/list', as };
+					const { value: error, ms } = await timed(() =>
+						client.refreshSurface().catch((caught: unknown) => caught),
+					);
+
+					assert.ok(error instanceof ResponseTooLargeError, String(error));
+					assert.ok(ms < PROMPTLY_MS, `${Math.round(ms)} ms`);
+					assert.equal(client.surface, before);
+					await until(() => server.endless.length > 0 && server.endless.every(({ closed }) => closed));
+				} finally {
+					await client.close();
+				}
+			});
+		});
+
+		test(`ends a call whose result is oversized, sent as ${as}, as too large`, async () => {
+			const options: TestServerOptions = {};
+			await withServer(options, async (server) => {
+				const client = await connect(server, limited);
+				try {
+					options.endless = { method: 'tools/call', as };
+					const { value: outcome, ms } = await timed(() =>
+						client.callTool('call-40', 'error_without_output'),
+					);
+
+					assert.equal(outcome.outcome, 'transport_error');
+					assert.equal(outcome.kind, 'response_too_large');
+					assert.ok(ms < PROMPTLY_MS, `${Math.round(ms)} ms`);
+					await until(() => server.endless.length === 1 && server.endless[0]?.closed === true);
+				} finally {
+					await client.close();
+				}
+			});
+		});
+	}
+
+	test('ends a call whose oversized answer is an HTTP error as too large, not as an HTTP failure', async () => {
+		const options: TestServerOptions = {};
+		await withServer(options, async (server) => {
+			const client = await connect(server, limited);
+			try {
+				options.endless = { method: 'tools/call', as: 'json', status: 500 };
+				const outcome = await client.callTool('call-41', 'error_without_output');
+
+				assert.equal(outcome.outcome, 'transport_error');
+				assert.equal(outcome.kind, 'response_too_large');
+			} finally {
+				await client.close();
+			}
+		});
+	});
+
+	test('lets a late oversized event, on the stream of a call that has returned, leave the next call alone', () =>
+		withServer({}, async (server) => {
+			const late: { stream?: ReadableStreamDefaultController<Uint8Array>; signal?: AbortSignal } = {};
+			const fetch: Fetch = async (input, init) => {
+				const answer = await globalThis.fetch(input, init);
+				if (mcpMethodOf(init) !== 'tools/call' || late.stream) {
+					return answer;
+				}
+				const frame = `event: message\ndata: ${await answer.text()}\n\n`;
+				late.signal = init?.signal ?? undefined;
+				return new Response(
+					new ReadableStream<Uint8Array>({
+						start: (controller) => {
+							controller.enqueue(encoder.encode(frame));
+							late.stream = controller;
+						},
+					}),
+					{ headers: sseHeaders },
+				);
+			};
+			const client = await connect(server, { ...limitedSlow, fetch });
+			try {
+				const first = await client.callTool('call-42', 'error_without_output');
+				const next = client.callTool('call-43', 'slow');
+				await until(() => server.probes.length === 1);
+				late.stream?.enqueue(encoder.encode(`data: ${'x'.repeat(LIMIT)}\n\n`));
+				await until(() => late.signal?.aborted === true);
+
+				assert.equal(first.outcome, 'result');
+				assert.ok(late.signal?.reason instanceof ResponseTooLargeError);
+				const outcome = await next;
+				assert.equal(outcome.outcome, 'result');
+				assert.deepEqual(outcome.result.content, [{ type: 'text', text: 'finished' }]);
+			} finally {
+				await client.close();
+			}
+		}));
+
+	test('reports a refused change-notification event, resumed or not, without ending a call in flight', () =>
+		withServer({}, async (server) => {
+			const opened: { lastEventId: string | null; signal: AbortSignal | undefined }[] = [];
+			const errors: Error[] = [];
+			const oversized = encoder.encode(`data: ${'x'.repeat(LIMIT)}\n\n`);
+			const resumable = (id: string) => encoder.encode(`retry: 50\nid: ${id}\ndata: ${notice}\n\n`);
+			/** Sends `chunk` once the slow call is running, so its refusal lands while a call is in flight. */
+			const duringCall = (controller: ReadableStreamDefaultController<Uint8Array>, chunk: Uint8Array) =>
+				void until(() => server.probes.length > 0, TIMEOUT_MS).then(() => controller.enqueue(chunk));
+			const fetch: Fetch = async (input, init) => {
+				const lastEventId = new Headers(init?.headers).get('last-event-id');
+				const resumes = (init?.method ?? 'GET') === 'GET' && lastEventId !== null;
+				if (mcpMethodOf(init) !== 'subscriptions/listen' && !resumes) {
+					return globalThis.fetch(input, init);
+				}
+				opened.push({ lastEventId, signal: init?.signal ?? undefined });
+				if (resumes) {
+					// The first resumption sends an oversized event too; later ones stay quiet.
+					const first = opened.length === 2;
+					return new Response(
+						new ReadableStream<Uint8Array>({
+							start: (controller) => {
+								controller.enqueue(resumable(`event-${opened.length}`));
+								if (first) {
+									duringCall(controller, oversized);
+								}
+							},
+						}),
+						{ headers: sseHeaders },
+					);
+				}
+				return listenStream(input, init, (controller) => {
+					controller.enqueue(resumable('event-1'));
+					duringCall(controller, oversized);
+				});
+			};
+			const client = await connect(server, {
+				...limitedSlow,
+				fetch,
+				changeNotifications: { onChange: () => undefined },
+				onError: (error) => errors.push(error),
+			});
+			try {
+				const call = client.callTool('call-44', 'slow');
+				await until(() => opened[1]?.signal?.aborted === true, TIMEOUT_MS);
+
+				assert.equal(opened[0]?.lastEventId, null);
+				assert.equal(opened[1]?.lastEventId, 'event-1');
+				assert.ok(opened[0]?.signal?.reason instanceof ResponseTooLargeError);
+				assert.ok(opened[1]?.signal?.reason instanceof ResponseTooLargeError);
+				assert.equal(server.probes[0]?.finished, false);
+				const outcome = await call;
+				assert.equal(outcome.outcome, 'result');
+				assert.deepEqual(outcome.result.content, [{ type: 'text', text: 'finished' }]);
+				assert.ok(errors.some(({ message }) => message.includes('maxResponseBytes')));
+			} finally {
+				await client.close();
+			}
+		}));
+
+	test('connects although an event on the change-notification stream is refused while connecting', () =>
+		withServer({}, async (server) => {
+			const listens: (AbortSignal | undefined)[] = [];
+			const errors: Error[] = [];
+			const fetch: Fetch = async (input, init) => {
+				if (mcpMethodOf(init) !== 'subscriptions/listen') {
+					return globalThis.fetch(input, init);
+				}
+				listens.push(init?.signal ?? undefined);
+				return listenStream(input, init, (controller) =>
+					controller.enqueue(encoder.encode(`data: ${'x'.repeat(LIMIT)}\n\n`)),
+				);
+			};
+
+			const client = await connect(server, {
+				...limited,
+				fetch,
+				changeNotifications: { onChange: () => undefined },
+				onError: (error) => errors.push(error),
+			});
+			try {
+				await until(() => listens[0]?.aborted === true);
+
+				assert.ok(listens[0]?.reason instanceof ResponseTooLargeError);
+				assert.equal((await client.callTool('call-45', 'error_without_output')).outcome, 'result');
+			} finally {
+				await client.close();
+			}
+		}));
+
+	test('refuses an oversized sign-in response from another origin while connecting', () =>
+		withServer({ requireToken: 'fresh' }, async (server) => {
+			const signIn = signInFetch(server);
+			const fetch: Fetch = async (input, init) =>
+				new URL(input).pathname === '/.well-known/oauth-authorization-server'
+					? json({ issuer: AUTH_ORIGIN, padding: 'x'.repeat(LIMIT) })
+					: signIn.fetch(input, init);
+			const oauth = new ClientCredentialsProvider({ clientId: 'cre', clientSecret: 'not-a-secret' });
+
+			const error = await connect(server, {
+				...limited,
+				fetch,
+				auth: { provider: signingIn(oauth, async () => (await oauth.tokens())?.access_token) },
+			}).catch((caught: unknown) => caught);
+
+			assert.ok(error instanceof ResponseTooLargeError, String(error));
+		}));
+
+	test('applies the limit the client is given', () =>
+		withServer({}, async (server) => {
+			const error = await connect(server, { maxResponseBytes: 64 }).catch((caught: unknown) => caught);
+
+			assert.ok(error instanceof ResponseTooLargeError, String(error));
+			assert.equal(error.limit, 64);
+		}));
+
+	test('refuses a limit that is not a whole number of bytes from 1 to the ceiling', async () => {
+		let calls = 0;
+		const fetch: Fetch = async () => {
+			calls += 1;
+			return new Response(null, { status: 500 });
+		};
+
+		for (const maxResponseBytes of [0, -1, 1.5, Number.NaN, MAX_RESPONSE_BYTES_CEILING + 1]) {
+			await assert.rejects(
+				McpClient.connect({
+					url: 'http://127.0.0.1:9/mcp',
+					clientInfo: { name: 'mcp-client-test', version: '0.0.0' },
+					fetch,
+					maxResponseBytes,
+				}),
+				RangeError,
+				String(maxResponseBytes),
+			);
+		}
+		assert.equal(calls, 0);
+	});
 });

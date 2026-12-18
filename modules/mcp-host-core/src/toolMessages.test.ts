@@ -4,6 +4,7 @@ import { suite, test } from 'node:test';
 import {
 	capToolMessage,
 	renderToolResult,
+	STRUCTURED_CONTENT_OMITTED,
 	TOOL_MESSAGES,
 	type ToolCallOutcome,
 	toolMessageFor,
@@ -45,6 +46,16 @@ suite('toolMessageFor', () => {
 		[
 			{ outcome: 'transport_error', kind: 'http', message: '500', status: 500, ...timing },
 			TOOL_MESSAGES.transportError,
+			true,
+		],
+		[
+			{
+				outcome: 'transport_error',
+				kind: 'response_too_large',
+				message: 'Response exceeded maxResponseBytes (134217728 bytes)',
+				...timing,
+			},
+			TOOL_MESSAGES.responseTooLarge,
 			true,
 		],
 		[{ outcome: 'denied', by: 'person' }, TOOL_MESSAGES.denied, true],
@@ -93,6 +104,12 @@ suite('renderToolResult', () => {
 			renderToolResult({ content: [{ type: 'text', text: 'three' }], structuredContent: { count: 3 } }),
 			'three',
 		);
+	});
+
+	test('stands in for structured content nested too deeply to write out', () => {
+		const deep = Array.from({ length: 10_000 }).reduce<Record<string, unknown>>((inner) => ({ inner }), {});
+
+		assert.equal(renderToolResult({ content: [], structuredContent: deep }), STRUCTURED_CONTENT_OMITTED);
 	});
 });
 

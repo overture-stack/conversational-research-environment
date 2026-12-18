@@ -4,6 +4,7 @@ import { type ElicitResult, type InputRequiredResult, isInputRequiredResult } fr
 
 import { isRecord } from './json.js';
 import { type CallOutcome, classifyError, errorMessage, type OutcomeFields } from './outcomes.js';
+import { schemaLimitBroken } from './outputValidation.js';
 import { type InputResolver, type RoundInfo } from './types.js';
 
 /** Retries allowed after the original request, as in the SDK. */
@@ -31,7 +32,10 @@ export type ConfirmationLoopOptions = {
 	resolver?: InputResolver;
 	/** @defaultValue {@link DEFAULT_MAX_ROUNDS} */
 	maxRounds?: number;
+	/** The caller's signal. */
 	signal?: AbortSignal;
+	/** Why the client ended a leg itself, such as a refused response, or `undefined` if it did not. */
+	stopReason?: () => unknown;
 	onRound?: (round: RoundInfo) => void;
 };
 
@@ -97,6 +101,16 @@ const formQuestions = (
 			});
 		}
 		const { message, requestedSchema } = request.params;
+		const broken = schemaLimitBroken(requestedSchema);
+		if (broken) {
+			throw new EndCall({
+				outcome: 'input_failed',
+				reason: 'unsupported_request',
+				key,
+				method: request.method,
+				message: `The server's requestedSchema for ${key} ${broken}`,
+			});
+		}
 		return {
 			key,
 			ask: async (signal) => {
@@ -130,8 +144,9 @@ export const runConfirmationLoop = async <T>({
 	send,
 	resolver,
 	maxRounds = DEFAULT_MAX_ROUNDS,
-	signal,
 	onRound,
+	signal,
+	stopReason,
 }: ConfirmationLoopOptions): Promise<CallOutcome<T>> => {
 	const started = performance.now();
 	let waitingMs = 0;
@@ -160,6 +175,7 @@ export const runConfirmationLoop = async <T>({
 					classifyError(error, {
 						aborted: signal?.aborted ?? false,
 						carriedRequestState: retry.requestState !== undefined,
+						stopReason: stopReason?.(),
 						waitedMs: Math.round(lastWaitMs),
 					}),
 				);

@@ -15,6 +15,8 @@ export const TOOL_MESSAGES = {
 	roundsExceeded: 'The server kept asking for input; the call was abandoned',
 	cancelled: 'The user cancelled the call',
 	transportError: 'No usable answer came back; whether the call ran is unknown',
+	responseTooLarge:
+		'The result was too large to receive. Ask for less: fewer results, fewer fields (especially nested or long-text fields), or fewer aggregations.',
 	denied: 'The user declined the call',
 	malformed: 'The call could not be parsed',
 	unknownTool: 'There is no tool with this name',
@@ -71,12 +73,26 @@ export const renderContent = (block: ContentBlock): string | undefined => {
 	}
 };
 
+/** Sent in place of `structuredContent` that can't be written out as JSON, such as content nested too deeply. */
+export const STRUCTURED_CONTENT_OMITTED = '[structured content omitted: it could not be written out as JSON]';
+
+/** `structuredContent` as JSON, or {@link STRUCTURED_CONTENT_OMITTED} when it can't be written out. */
+const structuredText = (structuredContent: unknown): string => {
+	try {
+		return JSON.stringify(structuredContent);
+	} catch {
+		// A server controls the nesting, and deep enough nesting overflows the stack.
+		return STRUCTURED_CONTENT_OMITTED;
+	}
+};
+
 /**
  * The text of a tool result, as the model is sent it.
  *
  * @remarks
  * Text blocks are joined with newlines, and other blocks become a fixed placeholder. `structuredContent` is sent only
- * when there is no text block: the specification asks a server that returns it to send the same as text too.
+ * when there is no text block: the specification asks a server that returns it to send the same as text too. Content
+ * that can't be written out as JSON is sent as {@link STRUCTURED_CONTENT_OMITTED}.
  *
  * @param result - The tool's result.
  * @returns The text, which may be empty.
@@ -84,7 +100,7 @@ export const renderContent = (block: ContentBlock): string | undefined => {
 export const renderToolResult = (result: CallToolResult): string => {
 	const content = result.content ?? [];
 	if (!content.some(({ type }) => type === 'text') && result.structuredContent !== undefined) {
-		return JSON.stringify(result.structuredContent);
+		return structuredText(result.structuredContent);
 	}
 	return content
 		.map(renderContent)
@@ -116,7 +132,13 @@ export const toolMessageFor = (outcome: ToolCallOutcome): ToolMessage => {
 		case 'cancelled':
 			return { text: TOOL_MESSAGES.cancelled, isError: true };
 		case 'transport_error':
-			return { text: TOOL_MESSAGES.transportError, isError: true };
+			return {
+				text:
+					outcome.kind === 'response_too_large'
+						? TOOL_MESSAGES.responseTooLarge
+						: TOOL_MESSAGES.transportError,
+				isError: true,
+			};
 		// Host-core's own.
 		case HOST_OUTCOMES.DENIED:
 			return { text: TOOL_MESSAGES.denied, isError: true };

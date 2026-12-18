@@ -12,7 +12,7 @@ import tseslint, { configs as tseslintConfigs } from 'typescript-eslint';
 const eslintConfigs = tseslint.config(
 	{
 		// replacement for `.eslintignore`: an object holding only `ignores` applies to every config
-		ignores: ['**/node_modules', '**/dist', '**/.wireit'],
+		ignores: ['**/node_modules', '**/dist', '**/.wireit', '**/generated'],
 	},
 	{
 		files: ['**/*.{js,jsx,ts,tsx}'],

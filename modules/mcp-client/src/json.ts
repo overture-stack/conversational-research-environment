@@ -28,3 +28,29 @@ export const exceedsDepth = (value: unknown, maxDepth: number): boolean => {
 
 	return false;
 };
+
+/**
+ * Whether any object within a JSON value has the given key.
+ *
+ * @remarks
+ * Iterative, like {@link exceedsDepth}, so a deeply nested value cannot overflow the stack.
+ *
+ * @param value - Any JSON value.
+ * @param key - The key to look for.
+ * @returns `true` when some object within `value`, or `value` itself, has `key`.
+ */
+export const hasKey = (value: unknown, key: string): boolean => {
+	const stack: unknown[] = [value];
+
+	while (stack.length > 0) {
+		const node = stack.pop();
+		if (typeof node === 'object' && node !== null) {
+			if (!Array.isArray(node) && Object.hasOwn(node, key)) {
+				return true;
+			}
+			stack.push(...Object.values(node));
+		}
+	}
+
+	return false;
+};

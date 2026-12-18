@@ -4,6 +4,7 @@ import { suite, test } from 'node:test';
 import { ProtocolError } from '@modelcontextprotocol/client';
 
 import { runConfirmationLoop, type SendLeg } from './confirmationLoop.js';
+import { MAX_OUTPUT_SCHEMA_BYTES, MAX_OUTPUT_SCHEMA_DEPTH } from './outputValidation.js';
 import { type InputResolver } from './types.js';
 
 const FORM = { type: 'object', properties: { confirm: { type: 'boolean' } } };
@@ -244,5 +245,63 @@ suite('runConfirmationLoop', () => {
 
 		assert.equal(outcome.outcome, 'cancelled');
 		assert.equal(sent.length, 0);
+	});
+});
+
+suite('a requested schema’s limits', () => {
+	/** An object whose deepest value sits `levels` levels below it, counting the root as level 0. */
+	const nestedTo = (levels: number): Record<string, unknown> =>
+		Array.from({ length: levels - 1 }).reduce<Record<string, unknown>>((inner) => ({ inner }), { inner: 'leaf' });
+
+	/** An object whose JSON is exactly `bytes` long. */
+	const sized = (bytes: number) => ({ description: 'x'.repeat(bytes - JSON.stringify({ description: '' }).length) });
+
+	/** Runs one round asking with `requestedSchema`, counting how often the resolver is asked. */
+	const askWith = async (requestedSchema: Record<string, unknown>) => {
+		const asked: unknown[] = [];
+		const { send } = scripted(asking({ form: elicit({ requestedSchema }) }, 's'), done);
+		const outcome = await runConfirmationLoop({
+			callId: 'c',
+			params: {},
+			send,
+			resolver: async (question) => {
+				asked.push(question.requestedSchema);
+				return { action: 'accept', content: {} };
+			},
+		});
+		return { asked, outcome };
+	};
+
+	test('asks with a schema nested exactly to the depth limit', async () => {
+		const { asked, outcome } = await askWith(nestedTo(MAX_OUTPUT_SCHEMA_DEPTH));
+
+		assert.equal(outcome.outcome, 'result');
+		assert.equal(asked.length, 1);
+	});
+
+	test('fails a schema nested past the depth limit without asking anything', async () => {
+		const { asked, outcome } = await askWith(nestedTo(MAX_OUTPUT_SCHEMA_DEPTH + 1));
+
+		assert.equal(outcome.outcome, 'input_failed');
+		assert.equal(outcome.reason, 'unsupported_request');
+		assert.equal(outcome.key, 'form');
+		assert.match(outcome.message, /nests deeper than 32 levels/);
+		assert.equal(asked.length, 0);
+	});
+
+	test('asks with a schema exactly at the size limit', async () => {
+		const { asked, outcome } = await askWith(sized(MAX_OUTPUT_SCHEMA_BYTES));
+
+		assert.equal(outcome.outcome, 'result');
+		assert.equal(asked.length, 1);
+	});
+
+	test('fails a schema one byte past the size limit without asking anything', async () => {
+		const { asked, outcome } = await askWith(sized(MAX_OUTPUT_SCHEMA_BYTES + 1));
+
+		assert.equal(outcome.outcome, 'input_failed');
+		assert.equal(outcome.reason, 'unsupported_request');
+		assert.match(outcome.message, /larger than 65536 bytes/);
+		assert.equal(asked.length, 0);
 	});
 });

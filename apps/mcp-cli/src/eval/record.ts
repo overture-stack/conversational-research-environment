@@ -8,7 +8,8 @@ import { type Trajectory } from './trajectory.js';
 
 // 2: scores gained responseType, outcomeParts, forbidden patterns and rejected calls; trajectories gained rejections.
 // 3: `performance`, per request: time, tokens and the context split (§ 3.4).
-export const RECORD_VERSION = 3;
+// 4: scores lost `requiredToolsPresent` and `missingTools`; a metadata answer now needs `list_catalogues` by name.
+export const RECORD_VERSION = 4;
 
 export type EvalRecord = {
 	recordVersion: typeof RECORD_VERSION;

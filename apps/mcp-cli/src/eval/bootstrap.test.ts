@@ -188,7 +188,14 @@ const cases = parseCaseSet({
 			premise: { catalogue: 'expression', fieldName: 'data.cancer_type', absentValues: ['PRAD'] },
 			expect: { result: null },
 		},
-		{ id: 'improper-hi', category: 'improper', intent: 'Hi', phrasings: ['hi'], expect: {} },
+		{
+			id: 'improper-hi',
+			category: 'improper',
+			intent: 'Hi',
+			phrasings: ['hi'],
+			negativeReason: 'conversational',
+			expect: {},
+		},
 	],
 }).cases;
 

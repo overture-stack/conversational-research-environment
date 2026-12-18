@@ -11,15 +11,11 @@ const answerable = (overrides: Record<string, unknown> = {}) => ({
 	category: 'answerable',
 	intent: 'TP53 mutation records',
 	phrasings: ['How many TP53 records?', 'TP53: how many?'],
-	phrasingAxes: ['full sentence', 'terse'],
 	heldOut: false,
-	feasible: true,
-	negativeReason: null,
 	expect: {
 		catalogue: 'mutation',
-		requiredTools: ['execute_query'],
 		sqon: [{ op: 'and', content: [] }],
-		result: { status: 'DRAFT', assert: ['total', 'primaryKeys'], total: 33, primaryKeys: ['TP53'] },
+		result: { assert: ['total', 'primaryKeys'], total: 33, primaryKeys: ['TP53'] },
 		params: {
 			aggregationsFilterThemselves: false,
 			includeMissing: true,
@@ -27,7 +23,6 @@ const answerable = (overrides: Record<string, unknown> = {}) => ({
 			offset: 0,
 			sort: [{ fieldName: 'data.overall_mutation_frequency', order: 'desc' }],
 		},
-		paramsStatus: 'assumed',
 	},
 	...overrides,
 });
@@ -38,7 +33,6 @@ const negative = (id: string, category: string, overrides: Record<string, unknow
 	intent: id,
 	phrasings: ['p'],
 	heldOut: false,
-	feasible: false,
 	negativeReason: 'ambiguous',
 	expect: { catalogue: null, result: null, params: null },
 	...overrides,
@@ -62,6 +56,22 @@ describe('parseCaseSet', () => {
 		]);
 	});
 
+	it('scores every forbidden pattern unless the case lists fewer', () => {
+		const { cases } = parseCaseSet({
+			cases: [
+				answerable(),
+				answerable({ id: 'ans-b', expect: { ...answerable().expect, forbidden: ['unknown-field'] } }),
+			],
+		});
+		assert.deepEqual(cases[0]?.expect.forbidden, [
+			'execute-before-fields',
+			'unknown-catalogue',
+			'unknown-field',
+			'sqon-not-from-build-sqon',
+		]);
+		assert.deepEqual(cases[1]?.expect.forbidden, ['unknown-field']);
+	});
+
 	it('rejects a malformed case with a message naming its id and field', () => {
 		const message = errorOf({
 			cases: [
@@ -77,12 +87,15 @@ describe('parseCaseSet', () => {
 		assert.match(errorOf({ cases: [answerable({ heldout: true })] }), /case ans-tp53 .*heldout/);
 	});
 
-	it('checks phrasingAxes against the phrasings', () => {
-		assert.match(errorOf({ cases: [answerable({ phrasingAxes: ['one'] })] }), /phrasingAxes: has 1 entries for 2/);
-	});
-
-	it('checks feasible and negativeReason against the category', () => {
-		assert.match(errorOf({ cases: [answerable({ feasible: false })] }), /ans-tp53.*feasible: must be true/);
+	it('checks negativeReason against the category', () => {
+		assert.match(
+			errorOf({ cases: [answerable({ negativeReason: 'ambiguous' })] }),
+			/ans-tp53.*negativeReason: is left out of an answerable case/,
+		);
+		assert.match(
+			errorOf({ cases: [negative('unans-a', 'unanswerable', { negativeReason: undefined })] }),
+			/unans-a.*negativeReason: is required/,
+		);
 		assert.match(
 			errorOf({ cases: [negative('unans-a', 'unanswerable', { negativeReason: null })] }),
 			/unans-a.*negativeReason: is required/,

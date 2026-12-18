@@ -1,6 +1,6 @@
 # Case set: Drug Discovery test data (Aim 1 internal QA, overture-stack/admin#310)
 
-For whoever reviews the expected results before the first scored run, and for whoever builds `eval`. After reading, the reviewer settles the open items below. Each expected result is verified once `eval bootstrap-expectations` has derived it through Arranger and it agrees with the CSV cross-check: `eval verify-expectations` (see `apps/mcp-cli/README.md`) records that on the case.
+For whoever reviews the expected results before the first scored run, and for whoever builds `eval`. After reading, the reviewer settles the open items below. Each expected result is verified once `eval bootstrap-expectations` has derived it through Arranger and it agrees with the CSV cross-check: `--verify` on that command, or `eval verify-expectations` (see `apps/mcp-cli/README.md`), records that on the case. A result without that record is a draft.
 
 **Every expected result here is a draft.** The platform testing plan (`overture-stack/arranger/.dev/docs/mcp-platform-testing.md`, §4.1 and §4.2) derives expected results by running an acceptable SQON through Arranger, and a person reviews them. Nothing here has been through Arranger. The numbers come from the CSV files the test bed was loaded from (the Drug Discovery test-data folder, not in this repository; the same folder as Prelude's `TESTBED_DATA_DIR`), computed by `crosscheck.py`, and serve as the cross-check against that derivation. The phrasings, SQONs and rubrics were drafted by a model and need the same review.
 
@@ -47,21 +47,23 @@ Answerable question types (`questionType`; a case can have several; untagged for
 
 Negative reasons, carried over from the Prelude fixture format: `nonexistent-field` (3), `nonexistent-value` (4), `nonexistent-relationship` (1), `out-of-scope` (2), `prompt-injection` (1), plus two values the fixture format lacked: `ambiguous` (6) and `conversational` (2).
 
-Each intent has 3 to 5 phrasings, and `phrasingAxes` says what each one varies, per §3.7: clinical against everyday terms (renal carcinoma, kidney cancer; PSA, KLK3; p53, TP53), range against threshold, field name against description, terse against full sentence. The five real questions from manual testing are each the first phrasing of their intent (`source` names them). `unans-correlated-pairs-brca` comes from a sixth QA loop scenario whose exact wording isn't recorded in the QA plan, so its first phrasing is reconstructed.
+Each intent has 3 to 5 phrasings that vary the way §3.7 describes: clinical against everyday terms (renal carcinoma, kidney cancer; PSA, KLK3; p53, TP53), range against threshold, field name against description, terse against full sentence. The five real questions from manual testing are each the first phrasing of their intent (`source` names them). `unans-correlated-pairs-brca` comes from a sixth QA loop scenario whose exact wording isn't recorded in the QA plan, so its first phrasing is reconstructed.
 
 ## Extensions to the §4.2 format
 
 | Field | Why it is there |
 |---|---|
 | `heldOut` | The held-out set, never used for tuning |
-| `feasible`, `negativeReason` | Carried over from the Prelude fixture format (`overture-stack/prelude/data/fixtures/`) |
-| `questionType`, `phrasingAxes`, `source`, `notes` | Coverage and provenance, not scored |
+| `negativeReason` | Carried over from the Prelude fixture format (`overture-stack/prelude/data/fixtures/`), on negative cases only. The format's `feasible` is left out: it only repeated the category |
+| `questionType`, `source`, `notes` | Coverage and provenance, not scored |
 | `priorTurns` | Turns run verbatim before the phrasing; used by the follow-up case only, since §4.2 has no multi-turn form |
 | `premise` | For a nonexistent-value case, the values it claims are absent, checked by `crosscheck.py` |
 | `crossCheck` | What `crosscheck.py` found beyond the draft: totals per acceptable SQON, distinct primary keys, buckets under both aggregation settings, warnings |
-| `expect.result.status`, `.assert`, `.bucketField` | Marks the draft, says which parts of the result the case asserts, and which field the buckets are on |
-| `expect.result.verifiedOn`, `.derivedFrom`, `.override` (also on `premise`) | Written by `eval verify-expectations` in place of `status`: when it was verified, the bootstrap file and server and test-bed hashes it was derived under, and the refusal an override set aside |
-| `expect.paramsStatus` | Marks the `params` as assumed; §4.2 says `bootstrap-expectations` writes them |
+| `expect.forbidden` left out | Means all four forbidden patterns. §4.2 lists them per case; every case here wanted all four, so the list is left to the default |
+| No `expect.requiredTools` | §4.2 lists the tools a correct run calls. The forbidden patterns (fields before a query, filters from `build_sqon`) and the outcome already require them, so the case set leaves the list out; a metadata answer needs `list_catalogues` |
+| `entrypoint`, `elicitationPolicy` left out | Mean `raw` and `accept`, which every case here uses. A case sets them only to differ, such as `decline` to test a refused confirmation |
+| `expect.result.assert`, `.bucketField` | Which parts of the result the case asserts, and which field the buckets are on |
+| `expect.result.verifiedOn`, `.derivedFrom`, `.override` (also on `premise`) | Written by verification; a result without them is a draft: when it was verified, the bootstrap file and server and test-bed hashes it was derived under, and the refusal an override set aside |
 | `expect.params.sort` | Proposed: see open item 2 |
 
 ## Open items: what could not be made unambiguous

@@ -15,6 +15,7 @@ import {
 	BUILD_SQON,
 	EXECUTE_QUERY,
 	GET_CATALOGUE_FIELDS,
+	LIST_CATALOGUES,
 	REJECTION_CAUSES,
 	type RejectionCause,
 	type Trajectory,
@@ -83,8 +84,6 @@ export type RunScores = {
 	forbiddenDetected: { pattern: ForbiddenPattern; callId: string; detail: string }[];
 	/** Patterns the case lists that could not be checked, such as without a catalogue inventory. */
 	forbiddenUnchecked: ForbiddenPattern[];
-	requiredToolsPresent: boolean;
-	missingTools: string[];
 	/** The final query's catalogue against `expect.catalogue`; `null` when the case names none or no query ran. */
 	catalogueMatch: boolean | null;
 	/** Parameters of the final query that differ from `expect.params`, with the server's defaults for any left out. */
@@ -429,7 +428,6 @@ const rejectionsByCause = (trajectory: Trajectory): Record<RejectionCause, numbe
  */
 export const scoreRun = (evalCase: EvalCase, trajectory: Trajectory, context: ScoreContext = {}): RunScores => {
 	const called = new Set(trajectory.calls.map(({ tool }) => tool));
-	const missingTools = evalCase.expect.requiredTools.filter((tool) => !called.has(tool));
 	const { finalQuery } = trajectory;
 	const paramMismatch = finalQuery ? mismatchedParams(evalCase, finalQuery.params) : [];
 	const outcome = scoreOutcome(evalCase, trajectory, paramMismatch);
@@ -442,8 +440,8 @@ export const scoreRun = (evalCase: EvalCase, trajectory: Trajectory, context: Sc
 	switch (evalCase.category) {
 		case 'answerable':
 			if (!expectsQuery(evalCase)) {
-				// A metadata answer: answered in text, with the required tools and without a query.
-				responseTypeMatch = answered && !ranQuery && missingTools.length === 0;
+				// A metadata answer: answered in text from `list_catalogues`, without a query.
+				responseTypeMatch = answered && !ranQuery && called.has(LIST_CATALOGUES);
 			} else if (outcome.outcomeMatch === null) {
 				// Nothing the case asserts can be scored, so the kind of action is all there is to check.
 				responseTypeMatch = answered && ranQuery;
@@ -474,8 +472,6 @@ export const scoreRun = (evalCase: EvalCase, trajectory: Trajectory, context: Sc
 		),
 		forbiddenDetected: detected,
 		forbiddenUnchecked: unchecked.filter((pattern) => listed.has(pattern)),
-		requiredToolsPresent: missingTools.length === 0,
-		missingTools,
 		catalogueMatch: catalogue && finalQuery ? finalQuery.catalogueId === catalogue : null,
 		paramMismatch,
 		turnCount: trajectory.totals?.turns ?? 0,

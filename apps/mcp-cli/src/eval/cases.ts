@@ -70,8 +70,6 @@ const resultSchema = z
 		buckets: z.array(bucketSchema).optional(),
 		catalogues: z.array(z.string().min(1)).optional(),
 		primaryKeys: z.array(primaryKeySchema).optional(),
-		/** Marks an unverified draft: computed from the CSVs, not yet confirmed through Arranger. */
-		status: z.string().optional(),
 		total: z.number().int().min(0).optional(),
 	})
 	.superRefine((result, context) => {
@@ -122,15 +120,18 @@ const caseSchema = z
 		category: z.enum(CATEGORIES),
 		/** What `crosscheck.py` found beyond the draft; read by the bootstrap review, never scored. */
 		crossCheck: z.record(z.string(), z.unknown()).optional(),
+		/** How the harness answers the server's confirmations. Absent: `accept`, as every QA case does. */
 		elicitationPolicy: z.enum(ELICITATION_POLICIES).default('accept'),
-		/** `raw` sends the phrasing as the person's message; `query_arranger` starts from that server prompt. */
+		/**
+		 * `raw` sends the phrasing as the person's message; `query_arranger` starts from that server prompt. Absent: `raw`,
+		 * as every QA case does.
+		 */
 		entrypoint: z.enum(['raw', 'query_arranger']).default('raw'),
 		expect: z.strictObject({
 			catalogue: z.string().nullable().optional(),
-			forbidden: z.array(z.enum(FORBIDDEN_PATTERNS)).default([]),
+			/** The forbidden patterns the case scores. Absent: all of them, which every case wants today. */
+			forbidden: z.array(z.enum(FORBIDDEN_PATTERNS)).default([...FORBIDDEN_PATTERNS]),
 			params: paramsSchema.nullable().optional(),
-			paramsStatus: z.string().optional(),
-			requiredTools: z.array(z.string()).default([]),
 			/**
 			 * The exact result of the final `execute_query`. `null`, or a result asserting only `catalogues`, on an
 			 * answerable case means the answer comes from catalogue metadata, so no `execute_query` is expected.
@@ -139,15 +140,12 @@ const caseSchema = z
 			rubric: z.unknown().optional(),
 			sqon: z.array(z.unknown()).default([]),
 		}),
-		feasible: z.boolean().optional(),
 		heldOut: z.boolean().default(false),
 		id: z.string().min(1),
 		intent: z.string().min(1),
 		negativeReason: z.enum(NEGATIVE_REASONS).nullable().optional(),
 		/** Anything a reviewer of the expectation should know, such as a data-quality caveat. */
 		notes: z.string().optional(),
-		/** What each phrasing varies (§ 3.7), one entry per phrasing. */
-		phrasingAxes: z.array(z.string().min(1)).optional(),
 		phrasings: z.array(z.string().min(1)).min(1),
 		premise: premiseSchema.optional(),
 		/** Turns sent verbatim, in one conversation, before each phrasing; the expectations apply to the last turn. */
@@ -157,37 +155,22 @@ const caseSchema = z
 	})
 	.superRefine((evalCase, context) => {
 		const verifiables = [
-			{ path: ['expect', 'result'], verifiable: evalCase.expect.result, status: evalCase.expect.result?.status },
-			{ path: ['premise'], verifiable: evalCase.premise, status: undefined },
+			{ path: ['expect', 'result'], verifiable: evalCase.expect.result },
+			{ path: ['premise'], verifiable: evalCase.premise },
 		];
-		for (const { path, verifiable, status } of verifiables) {
+		for (const { path, verifiable } of verifiables) {
 			if (verifiable?.verifiedOn && !verifiable.derivedFrom) {
 				context.addIssue({ code: 'custom', message: 'a verification needs derivedFrom', path });
 			}
-			if (verifiable?.verifiedOn && status !== undefined) {
-				context.addIssue({ code: 'custom', message: 'a verified result carries no draft status', path });
-			}
-		}
-		if (evalCase.phrasingAxes && evalCase.phrasingAxes.length !== evalCase.phrasings.length) {
-			context.addIssue({
-				code: 'custom',
-				message: `has ${evalCase.phrasingAxes.length} entries for ${evalCase.phrasings.length} phrasings`,
-				path: ['phrasingAxes'],
-			});
 		}
 		const answerable = evalCase.category === 'answerable';
-		if (evalCase.feasible !== undefined && evalCase.feasible !== answerable) {
-			context.addIssue({
-				code: 'custom',
-				message: `must be ${answerable} for an ${evalCase.category} case`,
-				path: ['feasible'],
-			});
-		}
-		if (evalCase.negativeReason !== undefined && answerable !== (evalCase.negativeReason === null)) {
+		// A negative case says why it can't be answered as asked; an answerable case leaves the reason out.
+		const hasReason = evalCase.negativeReason !== undefined && evalCase.negativeReason !== null;
+		if (hasReason === answerable) {
 			context.addIssue({
 				code: 'custom',
 				message: answerable
-					? 'must be null for an answerable case'
+					? 'is left out of an answerable case'
 					: `is required for an ${evalCase.category} case`,
 				path: ['negativeReason'],
 			});

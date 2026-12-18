@@ -65,7 +65,7 @@ const tp53Case = parseCaseSet({
 			category: 'answerable',
 			intent: 'TP53 count',
 			phrasings: ['How many TP53 records?'],
-			expect: { catalogue: 'mutation', requiredTools: ['execute_query'], result: { total: 33 } },
+			expect: { catalogue: 'mutation', result: { total: 33 } },
 		},
 	],
 }).cases[0] as EvalCase;
@@ -103,7 +103,7 @@ describe('scoreRun', () => {
 	it('scores a metadata answer as answered without a query', () => {
 		const metadataCase = {
 			...tp53Case,
-			expect: { ...tp53Case.expect, requiredTools: ['list_catalogues'], result: null },
+			expect: { ...tp53Case.expect, result: null },
 		};
 		const listed = scoreRun(metadataCase, readTrajectory(runEvents([{ tool: 'list_catalogues', args: {} }])));
 		assert.equal(listed.outcomeMatch, null);
@@ -113,6 +113,8 @@ describe('scoreRun', () => {
 			readTrajectory(runEvents([{ tool: 'list_catalogues', args: {} }, query({}, 1)])),
 		);
 		assert.equal(queried.responseTypeMatch, false);
+		const unlisted = scoreRun(metadataCase, readTrajectory(runEvents([])));
+		assert.equal(unlisted.responseTypeMatch, false, 'a metadata answer needs list_catalogues');
 	});
 
 	it('scores a case asserting only the catalogue list as a metadata answer', () => {
@@ -120,7 +122,6 @@ describe('scoreRun', () => {
 			...tp53Case,
 			expect: {
 				...tp53Case.expect,
-				requiredTools: ['list_catalogues'],
 				result: { assert: ['catalogues' as const], catalogues: ['mutation'] },
 			},
 		};

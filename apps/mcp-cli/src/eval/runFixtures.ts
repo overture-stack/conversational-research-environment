@@ -142,8 +142,6 @@ const scores = (over: Partial<RunScores>): RunScores => ({
 	forbiddenPatterns: [],
 	forbiddenDetected: [],
 	forbiddenUnchecked: [],
-	requiredToolsPresent: true,
-	missingTools: [],
 	catalogueMatch: null,
 	paramMismatch: [],
 	turnCount: 3,

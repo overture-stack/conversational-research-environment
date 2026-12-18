@@ -10,8 +10,6 @@ import { compareRuns, diffManifests } from './compare.js';
 import { pythonJson } from './pythonJson.js';
 import { type CaseSummary } from './summary.js';
 
-const DRAFT = 'DRAFT: computed from the CSVs';
-
 const caseLine = (id: string, result: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
 	pythonJson({
 		id,
@@ -21,9 +19,8 @@ const caseLine = (id: string, result: Record<string, unknown>, extra: Record<str
 		expect: {
 			catalogue: 'mutation',
 			sqon: [{ op: 'and', content: [] }],
-			result: { status: DRAFT, ...result },
+			result,
 			params: { aggregationsFilterThemselves: false, includeMissing: true, first: 50, offset: 0 },
-			paramsStatus: 'assumed',
 		},
 		...extra,
 	});
@@ -117,7 +114,6 @@ describe('planVerifications', () => {
 				snapshotSha256: '1ae3',
 			},
 		});
-		assert.equal('paramsStatus' in verified.expect, false);
 	});
 
 	it('verifies a verified case again on a new derivation, recording the new date and bootstrap file', () => {
@@ -177,7 +173,7 @@ describe('planVerifications', () => {
 
 	it('prints the current value and the value to be written', () => {
 		const lines = planLines(plan(), false).join('\n');
-		assert.match(lines, /VERIFY agrees\n {2}result, now: {5}\{"status":"DRAFT/);
+		assert.match(lines, /VERIFY agrees\n {2}result, now: {5}\{"total":33\}/);
 		assert.match(lines, /Would verify 2 case\(s\): agrees, agrees-keys/);
 		assert.match(lines, /Dry run: nothing written/);
 	});

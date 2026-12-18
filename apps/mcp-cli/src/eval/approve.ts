@@ -237,7 +237,6 @@ const verifiedCase = (
 	const expect = updated.expect as Record<string, unknown>;
 	const before: Record<string, unknown> = { result: structuredClone(expect.result) };
 	const result = { ...(isRecord(expect.result) ? expect.result : {}) };
-	delete result.status;
 	for (const [part, value] of Object.entries(canonicalOrder(line, evalCaseSorted(raw)))) {
 		result[part] = value;
 	}
@@ -257,11 +256,6 @@ const verifiedCase = (
 			params.sort = line.params.sort;
 		}
 		after.params = params;
-	}
-	if ('paramsStatus' in expect) {
-		before.paramsStatus = expect.paramsStatus;
-		delete expect.paramsStatus;
-		after.paramsStatus = '(removed)';
 	}
 	return { updated, before, after };
 };

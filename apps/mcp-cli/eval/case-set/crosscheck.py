@@ -13,16 +13,18 @@ values the case says are absent really are.
 
     uv run crosscheck.py --data <dir>                  compare the expected results in cases.jsonl
     uv run crosscheck.py --data <dir> --write-drafts   recompute the drafts and write them back
+    uv run crosscheck.py --data <dir> --only <ids>     only these cases (ids, comma-separated)
 
 <dir> is the Drug Discovery test-data folder the test bed was loaded from (the same
 folder as Prelude's TESTBED_DATA_DIR); set TESTBED_DATA_DIR instead of --data if you prefer.
 The data is not in this repository.
 
-A verified expected result (`eval verify-expectations` adds `verifiedOn` once
-Arranger and this cross-check agree) is compared like a draft. `--write-drafts`
-keeps it, and its `crossCheck`, while the CSVs still give the same answer; when
-they give a different one, as after a data change, it writes a new draft in its
-place, which is unverified until verified again.
+A draft is an expected result without `verifiedOn`. A verified one
+(`eval bootstrap-expectations --verify` adds `verifiedOn` once Arranger and this
+cross-check agree) is compared like a draft. `--write-drafts` keeps it, and its
+`crossCheck`, while the CSVs still give the same answer; when they give a
+different one, as after a data change, it writes a new draft in its place, which
+is unverified until verified again.
 
 The SQON evaluation mirrors Elasticsearch, not SQL: a missing value fails a
 range or `in` test, and `not-in` and `not` keep records with missing values.
@@ -42,10 +44,6 @@ DEFAULT_DATA_DIR = Path(os.environ["TESTBED_DATA_DIR"]) if os.environ.get("TESTB
 # Written by `eval verify-expectations` beside the verified values; never part of the compared result. The
 # approval keys of the command's former name are listed so an older line compares the same.
 VERIFICATION_KEYS = ("verifiedOn", "derivedFrom", "override", "approvedBy", "approvedOn")
-DRAFT_STATUS = (
-    "DRAFT: computed from the CSVs by crosscheck.py; unverified until eval bootstrap-expectations "
-    "derives it through Arranger and eval verify-expectations records that the two agree"
-)
 
 CATALOGUE_SOURCES = {
     "expression": ("mRNA expression", ["hugo_symbol"]),
@@ -297,7 +295,7 @@ def premise_holds(connection, premise: dict) -> bool:
 def draft_result(case: dict, values: dict) -> dict:
     result = case["expect"]["result"]
     spec = {key: result[key] for key in ("assert", "bucketField") if key in result}
-    return {"status": DRAFT_STATUS, **spec, **values}
+    return {**spec, **values}
 
 
 def is_verified(case: dict) -> bool:
@@ -306,7 +304,7 @@ def is_verified(case: dict) -> bool:
 
 def stored_values(case: dict) -> dict:
     result = case["expect"]["result"]
-    ignored = ("status", "assert", "bucketField", *VERIFICATION_KEYS)
+    ignored = ("assert", "bucketField", *VERIFICATION_KEYS)
     return {key: value for key, value in result.items() if key not in ignored}
 
 
@@ -315,16 +313,17 @@ def main() -> int:
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA_DIR)
     parser.add_argument("--write-drafts", action="store_true", help="write recomputed drafts into the cases file")
-    parser.add_argument("--only", help="evaluate only the case with this id")
+    parser.add_argument("--only", help="evaluate only these cases: ids, comma-separated")
     arguments = parser.parse_args()
     if arguments.data is None:
         parser.error("set --data, or TESTBED_DATA_DIR, to the Drug Discovery test-data folder")
 
     cases = [json.loads(line) for line in arguments.cases.read_text().splitlines() if line.strip()]
+    only = {case_id.split("#")[0] for case_id in arguments.only.split(",") if case_id} if arguments.only else None
     connection = connect(arguments.data)
     differing = []
     for case in cases:
-        is_selected = arguments.only in (None, case["id"])
+        is_selected = only is None or case["id"] in only
         if is_selected and "premise" in case:
             holds = premise_holds(connection, case["premise"])
             print(f"{'ok' if holds else 'DIFFERS':8} {case['id']}: premise {'holds' if holds else 'FAILS'}")

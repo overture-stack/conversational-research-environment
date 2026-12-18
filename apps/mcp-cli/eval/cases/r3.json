@@ -8,7 +8,6 @@
 			"elicitationPolicy": "accept",
 			"expect": {
 				"catalogue": "mutation",
-				"requiredTools": ["execute_query"],
 				"result": { "total": 33 }
 			},
 			"budget": { "maxToolCalls": 15, "maxTurns": 15 },

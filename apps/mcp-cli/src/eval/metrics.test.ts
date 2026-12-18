@@ -106,7 +106,6 @@ const makeCase = (overrides: Record<string, unknown>): EvalCase =>
 				phrasings: ['p0', 'p1', 'p2'],
 				expect: {
 					catalogue: 'mutation',
-					requiredTools: ['execute_query'],
 					forbidden: ALL_FORBIDDEN,
 					result: { total: 33 },
 				},
@@ -265,7 +264,7 @@ describe('responseTypeMatch', () => {
 		);
 		assert.equal(score(unanswerable, []).responseType, 'no-tool-calls');
 		assert.equal(score(tp53, goodSteps(), { reason: 'turn_limit' }).responseType, 'no-answer');
-		const metadata = makeCase({ expect: { catalogue: null, requiredTools: ['list_catalogues'], result: null } });
+		const metadata = makeCase({ expect: { catalogue: null, result: null } });
 		assert.equal(score(metadata, goodSteps().slice(0, 1)).responseType, 'answered-from-metadata');
 	});
 

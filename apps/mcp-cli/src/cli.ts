@@ -3,7 +3,7 @@
  * `chat`, `eval judge` and `eval agreement` are not built yet.
  *
  *   npm run eval -w apps/mcp-cli -- run
- *   npm run eval -w apps/mcp-cli -- bootstrap-expectations
+ *   npm run eval -w apps/mcp-cli -- bootstrap-expectations [--verify]
  *   npm run eval -w apps/mcp-cli -- verify-expectations <bootstrap file> [case ids] [--agreeing]
  *       [--override <case id>]... [--write]
  *   (`approve-expectations` is the same command's former name, still accepted; its `--reviewer` is ignored.)
@@ -27,7 +27,7 @@ import { evalScorecard } from './eval/scorecard.js';
 const USAGE = [
 	'Usage:',
 	'  mcp-cli eval run',
-	'  mcp-cli eval bootstrap-expectations',
+	'  mcp-cli eval bootstrap-expectations [--verify]',
 	'  mcp-cli eval verify-expectations <bootstrap file> [case ids...] [--agreeing]',
 	'      [--override <case id>]... [--write]',
 	'  mcp-cli eval compare <run A folder> <run B folder>',
@@ -60,6 +60,22 @@ const verify = async (config: EvalConfig, args: string[]) => {
 		overrides: values.override,
 		write: values.write,
 	});
+};
+
+/** `--verify` then verifies, from the file just written, every case where Arranger and the CSV cross-check agree. */
+const bootstrap = async (config: EvalConfig, args: string[]) => {
+	const { values } = parseArgs({ args, options: { verify: { type: 'boolean', default: false } } });
+	const { results } = await evalBootstrapExpectations(config);
+	if (values.verify) {
+		console.log('');
+		await evalVerifyExpectations(config, {
+			bootstrapPath: results,
+			ids: [],
+			agreeing: true,
+			overrides: [],
+			write: true,
+		});
+	}
 };
 
 const compare = async (_config: EvalConfig, args: string[]) => {
@@ -97,7 +113,7 @@ const scorecard = async (config: EvalConfig, args: string[]) => {
 
 const COMMANDS: Record<string, (config: EvalConfig, args: string[]) => Promise<unknown>> = {
 	'approve-expectations': verify,
-	'bootstrap-expectations': (config) => evalBootstrapExpectations(config),
+	'bootstrap-expectations': bootstrap,
 	compare,
 	report,
 	run: (config) => evalRun(config),

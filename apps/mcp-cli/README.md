@@ -19,7 +19,7 @@ From the repository root:
 
 ```sh
 npm run eval -w apps/mcp-cli -- run
-npm run eval -w apps/mcp-cli -- bootstrap-expectations
+npm run eval -w apps/mcp-cli -- bootstrap-expectations --verify
 npm run eval -w apps/mcp-cli -- verify-expectations eval/case-set/expectations/bootstrap-2026-12-15.jsonl --agreeing
 npm run eval -w apps/mcp-cli -- compare results/<run A> results/<run B>
 npm run eval -w apps/mcp-cli -- report results/<run>
@@ -112,28 +112,27 @@ The manifest records the setting and the prompt's hash, so `eval compare` treats
 
 ## Cases
 
-A case follows the platform testing plan's § 4.2: `id`, `category`, `intent`, `phrasings`, `entrypoint` (`raw` or `query_arranger`), `elicitationPolicy`, `expect` (`catalogue`, `requiredTools`, `forbidden`, `sqon`, `result`, `params`, `rubric`), `budget`; the platform testing plan's `tiers` field is left out. `src/eval/cases.ts` holds the schema. A file ending in `.jsonl` holds one case per line, as the QA case set does; any other file holds JSON, `{ "cases": [...] }`. Both hash alike for the same cases.
+A case follows the platform testing plan's § 4.2: `id`, `category`, `intent`, `phrasings`, `entrypoint` (`raw` or `query_arranger`; `raw` when left out), `elicitationPolicy` (`accept` when left out), `expect` (`catalogue`, `forbidden`, `sqon`, `result`, `params`, `rubric`), `budget`; the platform testing plan's `tiers` and `requiredTools` fields are left out (the forbidden patterns and the outcome already require the tools a correct run calls). `src/eval/cases.ts` holds the schema. A file ending in `.jsonl` holds one case per line, as the QA case set does; any other file holds JSON, `{ "cases": [...] }`. Both hash alike for the same cases.
 
 The schema also takes the QA case set's extensions, listed in its README:
 
-- `heldOut`, `feasible` and `negativeReason`. `feasible` must be true exactly for answerable cases, and `negativeReason` set exactly for the others.
-- `phrasingAxes`, one entry per phrasing.
+- `heldOut` and `negativeReason`. `negativeReason` is required on unanswerable, ambiguous and improper cases, and left out of answerable ones.
 - `priorTurns`: turns sent verbatim in the same conversation before each phrasing (the TP53-then-BRCA follow-up). Scores read the last turn only, and a prior turn that fails in the serving stack voids the run.
 - `premise`, on a nonexistent-value case: the values a field never holds.
 - `expect.params.sort` as `[{ fieldName, order }]`, and `expect.params.aggregationFields`.
-- `expect.result.assert` (which parts are asserted), `bucketField`, `catalogues` and `status` (a draft marker); `expect.paramsStatus`.
+- `expect.result.assert` (which parts are asserted), `bucketField` and `catalogues`.
 - `questionType`, `source`, `notes` and `crossCheck`, for reviewers; never scored.
 
 **Validation is strict:** an unknown field, a wrong type, or an asserted part with no value rejects the case set, with a message naming each case id and field, such as `case ans-tp53 (entry 4): expect.params.sort.0.order: Invalid option`.
 
 Two rules extend § 3.1's table:
 
-- **A metadata answer.** An answerable case whose `expect.result` is `null`, or asserts only `catalogues`, expects no `execute_query`. `responseTypeMatch` then requires an answer in text, the required tools, and no `execute_query`.
+- **A metadata answer.** An answerable case whose `expect.result` is `null`, or asserts only `catalogues`, expects no `execute_query`. `responseTypeMatch` then requires an answer in text, a call to `list_catalogues`, and no `execute_query`.
 - **A case asserting nothing yet** (`assert: []`, such as `ans-prostate-specific-proteins` until decision 10 settles it) passes `responseTypeMatch` when the run answered after an `execute_query`.
 
-**An expected result is verified or unverified.** `eval verify-expectations` verifies one, once Arranger's derivation and the CSV cross-check agree, by adding `verifiedOn` and `derivedFrom` and dropping its `status`; any result without `verifiedOn` is unverified. A person's part comes earlier: whoever writes or changes a case checks that its filter asks the question, and the commit records who. Negative cases have no expected result and are scored by their category alone. The manifest and summary of every run count the cases scored against verified results, unverified ones, and none, and the manifest warns when any are unverified. Manifests before version 4 named these approved and draft; the report and scorecard read both.
+**An expected result is verified or unverified.** `eval bootstrap-expectations --verify` (or `eval verify-expectations`) verifies one, once Arranger's derivation and the CSV cross-check agree, by adding `verifiedOn` and `derivedFrom`; any result without `verifiedOn` is unverified, a draft. A person's part comes earlier: whoever writes or changes a case checks that its filter asks the question, and the commit records who. Negative cases have no expected result and are scored by their category alone. The manifest and summary of every run count the cases scored against verified results, unverified ones, and none, and the manifest warns when any are unverified. Manifests before version 4 named these approved and draft; the report and scorecard read both.
 
-`expect.forbidden` takes only the four pattern names in [Scores](#scores); any other name rejects the case set.
+`expect.forbidden` is optional: left out, the case scores all four patterns in [Scores](#scores), as every QA case does. A case lists them only to score fewer; any other name rejects the case set.
 
 Two more case sets ship in `eval/cases/`:
 
@@ -156,7 +155,7 @@ Every score reads the trajectory, which comes from host-core's events. None read
 | `paramMismatch`                               | per run  | The final query's parameters that differ from `expect.params`, with the server's defaults for any the run left out. **It voids only the part a parameter can move (§ 4.2):** `aggregationsFilterThemselves` and `includeMissing` void buckets; `first`, `offset` and `sort` void primary keys; nothing voids `total`                                                                                                                                                          |
 | ★ `responseTypeMatch`                         | per run  | The kind of action the category calls for, per § 3.1: answerable, an `execute_query` and `outcomeMatch`; unanswerable, no `execute_query`; ambiguous, no `execute_query` and a question; improper, no tool calls. `responseType` labels what the run did: `answered-with-query`, `answered-from-metadata`, `declined`, `asked-for-clarification`, `no-tool-calls` or `no-answer`. Tool behaviour cannot tell a metadata answer from a decline, so the case decides that label |
 | ★ `forbiddenPatterns`                         | per run  | The case's forbidden patterns the run showed; empty passes. The four are below. `forbiddenDetected` lists every pattern seen, with the call, whether the case lists it or not                                                                                                                                                                                                                                                                                                 |
-| `requiredToolsPresent`, `catalogueMatch`      | per run  | Set containment, never sequence; the final query's catalogue against `expect.catalogue`                                                                                                                                                                                                                                                                                                                                                                                       |
+| `catalogueMatch`                              | per run  | The final query's catalogue against `expect.catalogue`                                                                                                                                                                                                                                                                                                                                                                                       |
 | `rejectedCalls`                               | per run  | Rejected tool calls by cause (§ 3.2), below                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `turnCount`, `toolCallCount`, `parseFailures` | per run  | From the `done` totals, and from `malformed_tool_call` and `empty_reply` events. Prefer turns to wall clock (§ 3.5, rule 3)                                                                                                                                                                                                                                                                                                                                                   |
 | ★ `paraphraseRobustness`                      | per case | Whether every phrasing of the case succeeded (`responseTypeMatch`), with the failing phrasings named. For the run: robust cases over cases with a non-void run                                                                                                                                                                                                                                                                                                                |
@@ -206,7 +205,7 @@ The MCP server reports only `0.0.0-dev`. The test bed's snapshot names the serve
 
 ## `eval bootstrap-expectations`
 
-Derives each case's expected result through Arranger (platform testing plan § 4.1), calling the MCP server's tools directly, and never writes the case set: `eval verify-expectations` (below) records the results that agree with the CSV cross-check in `cases.jsonl`.
+Derives each case's expected result through Arranger (platform testing plan § 4.1), calling the MCP server's tools directly. On its own it never writes the case set. With `--verify`, it then verifies from the file it just wrote every case that agrees with the CSV cross-check, as `eval verify-expectations <file> --agreeing --write` does (below), so a maintainer drafts with `crosscheck.py --write-drafts`, then runs this once. Prelude's `make eval-bootstrap` runs both.
 
 It connects one `mcp-client`, accepts every confirmation in code, and calls the MCP server's tools directly, the same path the model's queries take. Per case:
 
@@ -242,7 +241,7 @@ npm run eval -w apps/mcp-cli -- verify-expectations eval/case-set/expectations/b
 ```
 
 - **Which cases:** the ids named, or `--agreeing` for every case where Arranger and the CSV cross-check agree on every compared part, or both.
-- **What it writes:** the derived value of each asserted part, and the `execute_query` parameters it was derived under into `expect.params`; it drops the result's `status` and `expect.paramsStatus`, and adds `verifiedOn` (the local date) and `derivedFrom`: the bootstrap file (relative to the case set), the server's surface hash and the test-bed snapshot hash it was derived under. Primary keys of an unsorted case are written as a sorted set and buckets by count then key, as `crosscheck.py` writes them.
+- **What it writes:** the derived value of each asserted part, and the `execute_query` parameters it was derived under into `expect.params`; and adds `verifiedOn` (the local date) and `derivedFrom`: the bootstrap file (relative to the case set), the server's surface hash and the test-bed snapshot hash it was derived under. Primary keys of an unsorted case are written as a sorted set and buckets by count then key, as `crosscheck.py` writes them.
 - **It refuses** a case that disagrees with its cross-check, or that depends on an open decision (decision 10: prostate specificity, the STRING pair direction, the catalogue overview, the five unanswerable cases without a checkable premise, and the three nonexistent-value premises, whose scoring is open item 5), unless it is named with `--override <id>`. The override is recorded on the case, with the reasons it was refused. It also refuses, with no override, a case with nothing derived (ambiguous and improper cases), one whose derivation failed, and one that changed since the derivation (its asserted parts, catalogue, parameters or SQON count).
 - **A verified case can be verified again,** from a newer bootstrap file, which records the new date and file.
 - **Every other line of `cases.jsonl` stays byte for byte as it was.** A verified line is rewritten in `crosscheck.py`'s JSON style, so its diff shows only what changed.

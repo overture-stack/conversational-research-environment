@@ -48,7 +48,7 @@ Every response is bounded by `maxResponseBytes`, from the server and from any ad
 - An event stream counts one event at a time, so a change-notification stream held open for the client's life is never refused for its total.
 - Past the limit, the read fails with `ResponseTooLargeError`, a `TypeError` naming the limit and never the address, and the request is aborted so its connection closes.
 - The operation the response belonged to ends at once. A call reports `kind: 'response_too_large'`, and `connect` or `refreshSurface` throws the error. A refused event on the change-notification stream goes to `onError` and ends nothing.
-- `maxResponseBytes` can be at most `MAX_RESPONSE_BYTES_CEILING`, 128 MiB, which is also the default. At that size, a response of the costliest shape measured, an array of empty objects, stays within the app's memory. A larger result can't be received at all: ask the server for less.
+- `maxResponseBytes` can be at most `MAX_RESPONSE_BYTES_CEILING`, 128 MiB, which is also the default. At that size, a response of the costliest shape measured, objects keyed by an array index, holds about 2.7 GB once parsed, which fits the app's memory with little to spare. A larger result can't be received at all: ask the server for less.
 
 `refreshSurface` throws `ReconnectRequiredError`, naming the lists, when a redeploy advertises a list the client did not see at connect. The SDK checks capabilities as they stood at connect, so it would read that list as empty; connect a new client instead. Whenever `refreshSurface` throws, `surface` keeps the previous snapshot.
 

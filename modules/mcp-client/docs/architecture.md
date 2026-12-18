@@ -209,7 +209,7 @@ So one server's slow check delays the others without using up their time, and en
 
 **Why the margin.** Electron 45.3.4 aborted the whole process, not just the worker, when a large result ran out of heap just under its need: at 130 and 135 MB for 64 MiB of long-value JSON. At 110, 120 and 140 MB, and at every heap under Node, only the worker ended, as it did for a hostile schema at every heap. Empty objects aborted it the same way: at 645, 677 and 693 MB for 64 million characters, which need 697 MB. Moving checks into a separate process is tracked in `.dev/tech-debt.md`.
 
-**Memory budget**, assuming one host per process: one call's main-process peak plus the worker is about 0.5 GB plus 736 MB for an Arranger-shaped response. For a 128 MiB response of empty objects, which holds about 11.2 MB of heap per MiB once parsed, it is about 1.6 GB plus 736 MB. Both are well under the 4 GB region, and the defaults are also the ceilings.
+**Memory budget**, assuming one host per process: one call's main-process peak plus the worker is about 0.5 GB plus 736 MB for an Arranger-shaped response. For a 128 MiB response of objects keyed by an array index, which holds about 21 MB of heap per MiB once parsed, it is about 2.8 GB plus 736 MB, leaving about 0.5 GB of the 4 GB region for the rest of the app. The defaults are also the ceilings, and `.dev/tech-debt.md` tracks this.
 
 **Tested in** `validationWorker.test.ts` (time and heap limits, refusing a result too large to check, the queue, schemas kept apart, aborts, closing, replacing the worker, the worker's options and SDK version) and `client.test.ts` (a slow check ending as `output_invalid`, a caller's abort during a check).
 

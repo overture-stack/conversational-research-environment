@@ -4,14 +4,14 @@
 	"version": "0.0.0-dev",
 	"private": true,
 	"license": "AGPL-3.0-or-later",
-	"homepage": "https://github.com/oicr-softeng/conversational-research-environment#readme",
+	"homepage": "https://github.com/overture-stack/conversational-research-environment#readme",
 	"bugs": {
-		"url": "https://github.com/oicr-softeng/conversational-research-environment/issues"
+		"url": "https://github.com/overture-stack/conversational-research-environment/issues"
 	},
 	"repository": {
 		"directory": "modules/mcp-client",
 		"type": "git",
-		"url": "git+https://github.com/oicr-softeng/conversational-research-environment.git"
+		"url": "git+https://github.com/overture-stack/conversational-research-environment.git"
 	},
 	"main": "dist/index.cjs",
 	"types": "dist/index.d.ts",

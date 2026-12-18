@@ -8,7 +8,7 @@
 	"repository": {
 		"directory": "apps/desktop",
 		"type": "git",
-		"url": "git+https://github.com/oicr-softeng/conversational-research-environment.git"
+		"url": "git+https://github.com/overture-stack/conversational-research-environment.git"
 	},
 	"type": "module",
 	"main": ".vite/build/main.cjs",

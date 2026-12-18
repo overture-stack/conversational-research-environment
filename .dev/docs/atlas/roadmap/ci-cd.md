@@ -4,7 +4,7 @@ Jenkins is intended for continuous integration. Until it runs, the four root che
 
 ## Continuous integration
 
-A `Jenkinsfile` in this repository calls a new pipeline in `oicr-devops/jenkins-pipeline-library`, adapted from Arranger's `vars/pipelineOvertureArranger.groovy`. The library belongs to the `oicr-devops` organization, so its maintainers add the pipeline, and the Jenkins job for a repository under `oicr-softeng`.
+A `Jenkinsfile` in this repository calls a new pipeline in `oicr-devops/jenkins-pipeline-library`, adapted from Arranger's `vars/pipelineOvertureArranger.groovy`. The library belongs to the `oicr-devops` organization, so its maintainers add the pipeline, and the Jenkins job for a repository under `overture-stack`.
 
 | From Arranger's pipeline                                                           | In this repository's pipeline                                   |
 | ---------------------------------------------------------------------------------- | --------------------------------------------------------------- |

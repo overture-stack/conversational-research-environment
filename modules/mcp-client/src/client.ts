@@ -136,7 +136,8 @@ export type McpClientOptions = {
 	 * @remarks
 	 * One worker serves every client in the process, and runs with the largest heap any of them needs.
 	 *
-	 * @defaultValue Enough for the largest result `maxResponseBytes` allows
+	 * @defaultValue Sized for the densest Arranger-shaped result `maxResponseBytes` allows, up to
+	 * `MAX_OUTPUT_VALIDATION_HEAP_MB`
 	 */
 	outputValidationMaxHeapMb?: number;
 };

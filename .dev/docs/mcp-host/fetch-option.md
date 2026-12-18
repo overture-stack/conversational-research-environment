@@ -302,7 +302,7 @@ The scenarios are written once, as a function that takes a `fetch`:
 
 The same script covers `mcp-client`'s validation worker, whose memory behaves differently under Electron than under Node:
 
-- the largest Arranger-shaped result the default `maxResponseBytes` allows validates within the default heap and time limit;
+- the largest result of each measured Arranger shape that the default heap admits validates within that heap and the default time limit;
 - the worker runs in the packaged, signed app under hardened runtime;
 - with the main process at its expected peak, a hostile schema that runs the worker out of heap ends only the worker;
 - `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs` records any heap at which a large result aborts the whole process, which the worker's margin must keep results clear of.

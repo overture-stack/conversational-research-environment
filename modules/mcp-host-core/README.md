@@ -8,7 +8,7 @@ Configuration is done through `options`, nothing is read from the environment or
 
 The model is reached through a provider (`LlmProvider`): `OpenAiCompatibleProvider` speaks Chat Completions to Ollama, vLLM, LM Studio or hosted OpenAI, and never retries.
 
-A consumer depends on this package alone. It re-exports the errors and types it uses from `mcp-client`, such as `AuthProvider` for a server's `auth` and `ElicitResult` for answering a confirmation.
+A consumer depends on this package alone. It re-exports the errors and types it uses from `mcp-client` (such as `AuthProvider` for a server's `auth` and `ElicitResult` for answering a confirmation) and the types those are built from (such as `TransportErrorKind` in a call's outcome).
 
 Not published yet: the package is `private` until it moves to a repository of its own.
 
@@ -100,17 +100,17 @@ await host.run({
 
 ## The provider
 
-| Option              | Description                                                                                                                                                                                             | Default            |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| `baseUrl`           | The OpenAI-compatible base URL. Required, with no default, so a missing setting is an error. Anything but `http:` or `https:` is refused with `UnsupportedSchemeError`, which this package exports.     |                    |
-| `apiKey`            | A bearer token, or an async function giving one before every request. A 401 is reported, never retried.                                                                                                 | None               |
-| `allowInsecureHttp` | Allows `apiKey` over plain HTTP to a non-loopback host, which exposes it on the network. Off, the constructor throws `InsecureTransportError`, which this package exports.                              | `false`            |
-| `fetch`             | The function every request to the server goes through, Ollama's native reads included, such as Electron's `net.fetch`.                                                                                  | The global `fetch` |
-| `outputLimitField`  | The field that carries `maxOutputTokens`: `max_tokens`, which Ollama reads, or `max_completion_tokens`, which OpenAI's reasoning models require. The latter is refused with `ollama`, which ignores it. | `max_tokens`       |
-| `requestTimeoutMs`  | Ends a request that takes longer, as a `timeout` error.                                                                                                                                                 | No limit           |
-| `sendReasoning`     | Sends each assistant turn's reasoning back to the model.                                                                                                                                                | `false`            |
-| `stream`            | Streams the reply; a consumer that needs no deltas can turn it off.                                                                                                                                     | `true`             |
-| `ollama`            | Reads the loaded context window (`/api/ps`) and the model's digest (`/api/tags`) from Ollama's native API. The run uses the smaller of the configured and loaded windows.                               | `false`            |
+| Option              | Description                                                                                                                                                                                                                               | Default            |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `baseUrl`           | The OpenAI-compatible base URL. Required, with no default, so a missing setting is an error. Anything but `http:` or `https:` is refused with `UnsupportedSchemeError`, which this package exports.                                       |                    |
+| `apiKey`            | A bearer token, or an async function giving one before every request. A 401 is reported, never retried.                                                                                                                                   | None               |
+| `allowInsecureHttp` | Allows `apiKey` over plain HTTP to a non-loopback host, which exposes it on the network. Off, the constructor throws `InsecureTransportError`, which this package exports.                                                                | `false`            |
+| `fetch`             | The function every request to the server goes through, Ollama's native reads included, such as Electron's `net.fetch`.                                                                                                                    | The global `fetch` |
+| `outputLimitField`  | The field that carries `maxOutputTokens`: `max_tokens`, which Ollama reads, or `max_completion_tokens`, which OpenAI's reasoning models require. The latter is refused with `ollama`, which ignores it. `OUTPUT_LIMIT_FIELDS` lists both. | `max_tokens`       |
+| `requestTimeoutMs`  | Ends a request that takes longer, as a `timeout` error.                                                                                                                                                                                   | No limit           |
+| `sendReasoning`     | Sends each assistant turn's reasoning back to the model.                                                                                                                                                                                  | `false`            |
+| `stream`            | Streams the reply; a consumer that needs no deltas can turn it off.                                                                                                                                                                       | `true`             |
+| `ollama`            | Reads the loaded context window (`/api/ps`) and the model's digest (`/api/tags`) from Ollama's native API. The run uses the smaller of the configured and loaded windows.                                                                 | `false`            |
 
 ## Data crossing
 

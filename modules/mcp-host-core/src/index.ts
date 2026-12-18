@@ -1,16 +1,31 @@
-// mcp-client's errors and types used in host-core's own API, so a consumer needs no dependency on mcp-client.
+// mcp-client's errors and types used in host-core's own API, and the types those are built from, so a consumer needs no
+// dependency on mcp-client.
 export {
 	type AuthProvider,
 	type CallOutcome,
+	type CallTiming,
 	type CallToolResult,
+	type CancelledOutcome,
 	type ElicitResult,
 	type Fetch,
+	type InputFailedOutcome,
+	type InputStateRejectedOutcome,
 	InsecureTransportError,
 	type McpClientOptions,
+	type OutcomeFields,
+	type OutputInvalidOutcome,
+	type Prompt,
+	type RejectedOutcome,
+	type Resource,
+	type ResourceTemplateType,
 	ResponseTooLargeError,
+	type ResultOutcome,
+	type RoundsExceededOutcome,
 	type ServerCapabilities,
 	type SurfaceSnapshot,
 	type Tool,
+	type TransportErrorKind,
+	type TransportErrorOutcome,
 	UnsupportedSchemeError,
 } from '@overture-stack/mcp-client';
 export {
@@ -76,6 +91,7 @@ export type {
 export {
 	OpenAiCompatibleProvider,
 	type OpenAiCompatibleOptions,
+	OUTPUT_LIMIT_FIELDS,
 	type OutputLimitField,
 } from './providers/openAiCompatible.js';
 export {

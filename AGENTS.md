@@ -30,7 +30,7 @@ A pin of `main` follows the newest commit instead, and a clone then reads its wo
 <!-- Rules for this project that agentics does not hold, including any override of an agentics rule. -->
 
 - Spelling: Canadian English, as agentics' `template/conventions/writing-style.md` § Spelling and language convention describes, in documentation, comments, string literals, commit messages and new identifiers.
-- GitHub URLs to this repository use `oicr-softeng/conversational-research-environment`. This overrides `AGENTS.overture.md`'s `https://github.com/overture-stack/<repo>/blob/main/...` form, since this repository is not under `overture-stack`.
+- GitHub URLs to this repository use `overture-stack/conversational-research-environment`, the form `AGENTS.overture.md` gives. Its earlier address under `oicr-softeng` only redirects, so don't copy it from older text.
 - The MCP host's rules for every component. Their reasoning is in `.dev/docs/mcp-host/mcp-host-plan.md` § 1 ("Rules for every component"):
     - Dependencies point down only: `mcp-client` on the MCP SDK, `mcp-host-core` on `mcp-client` and `eventsource-parser`, and each app on `mcp-host-core`.
     - The modules hold no Arranger knowledge. Neither depends on an `@overture-stack/*` package outside the pair, or names an Arranger tool.

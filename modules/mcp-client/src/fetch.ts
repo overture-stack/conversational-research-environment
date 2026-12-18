@@ -31,7 +31,7 @@ export const DEFAULT_MAX_RESPONSE_BYTES = 128 * 1024 * 1024;
 
 /**
  * The largest `maxResponseBytes` a client accepts: 128 MiB, the default. At that size, a response of the costliest
- * shape measured, an array of empty objects, stays within the app's memory.
+ * shape measured, objects keyed by an array index, still fits the app's memory once parsed, with little to spare.
  */
 export const MAX_RESPONSE_BYTES_CEILING = 128 * 1024 * 1024;
 

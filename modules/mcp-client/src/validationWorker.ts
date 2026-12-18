@@ -10,7 +10,7 @@ import { OUTPUT_VALIDATION_WORKER_SOURCE } from './generated/outputValidationWor
 import { type NamedSchema, type WorkerReply, type WorkerRequest } from './validationProtocol.js';
 
 /**
- * How long one check may take, by default: start-up and compiling included, sending the result not. About six times
+ * How long one check may take, by default: start-up and compiling included, sending the result not. About three times
  * the slowest cold-start check measured for a result the default heap admits, to allow for slower machines and load.
  */
 export const DEFAULT_OUTPUT_VALIDATION_TIMEOUT_MS = 6_000;
@@ -21,10 +21,11 @@ export const DEFAULT_OUTPUT_VALIDATION_TIMEOUT_MS = 6_000;
  */
 export const MAX_OUTPUT_VALIDATION_HEAP_MB = 736;
 
-// The estimate charges a result for its characters and, separately, for its objects and arrays: an array of empty
-// objects needs about five times the heap per character of Arranger's long values. The coefficients were measured
-// under Electron 45.3.4 by `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs`, which prints each shape's need
-// beside this estimate.
+// The estimate charges a result for its characters, its objects and arrays, and its keys made only of digits: empty
+// objects need about five times the heap per character of Arranger's long values, and objects keyed by an index, such
+// as `{"33":0}`, about nine times. `.dev/docs/mcp-host/scripts/validation-limits/measure.cjs` measured the coefficients
+// under Electron 45.3.4, and prints each shape's need beside this estimate. Objects with a different key each need
+// about twice their estimate, so they get only about their need; `.dev/tech-debt.md` tracks the fix.
 
 /** The worker's heap besides the result it checks, in MB. */
 const BASE_HEAP_MB = 12;
@@ -34,6 +35,12 @@ const HEAP_MB_PER_MILLION_CHARACTERS = 4.1;
 
 /** The worker's heap per million objects and arrays in a result, in MB, in addition to their characters. */
 const HEAP_MB_PER_MILLION_CONTAINERS = 21;
+
+/**
+ * The worker's heap per million keys made only of digits, in MB, beyond their objects. V8 stores such a key as an
+ * array element, with room for the elements below a small index.
+ */
+const HEAP_MB_PER_MILLION_INDEX_KEYS = 130;
 
 /** Objects and arrays per character in the densest Arranger-shaped result measured, used to size a client's heap. */
 const ARRANGER_CONTAINERS_PER_CHARACTER = 1 / 8;
@@ -47,38 +54,87 @@ const HEAP_MARGIN = 2;
 
 const OPEN_BRACE = 0x7b;
 const OPEN_BRACKET = 0x5b;
+const QUOTE = 0x22;
+const BACKSLASH = 0x5c;
+const COLON = 0x3a;
+const ZERO = 0x30;
+const NINE = 0x39;
 
-/** The heap, in MB, given to a result of `characters` characters of JSON that holds `containers` objects and arrays. */
-const heapMbFor = (characters: number, containers: number): number =>
+/** What the heap estimate counts in a result's JSON, besides its characters. */
+type JsonCounts = {
+	/** Objects and arrays. */
+	containers: number;
+	/** Keys made only of digits, which V8 stores as array elements. */
+	indexKeys: number;
+};
+
+/** The heap, in MB, given to a result with this many characters, objects and arrays, and index keys. */
+const heapMbFor = (characters: number, { containers, indexKeys }: JsonCounts): number =>
 	HEAP_MARGIN *
 	(BASE_HEAP_MB +
 		(HEAP_MB_PER_MILLION_CHARACTERS * characters) / 1_000_000 +
-		(HEAP_MB_PER_MILLION_CONTAINERS * containers) / 1_000_000);
+		(HEAP_MB_PER_MILLION_CONTAINERS * containers) / 1_000_000 +
+		(HEAP_MB_PER_MILLION_INDEX_KEYS * indexKeys) / 1_000_000);
+
+/** Whether a character code is JSON whitespace. */
+const isWhitespace = (code: number): boolean => code === 0x20 || code === 0x0a || code === 0x0d || code === 0x09;
 
 /**
- * Counts the objects and arrays in a JSON text by their opening brackets. A bracket inside a string counts too, which
- * only ever overestimates the heap a result needs.
+ * Counts a JSON text's objects and arrays and its keys made only of digits, in one pass, skipping brackets inside
+ * strings. An escape inside a key counts as a digit, so `"\u0033"` can't hide an index; this can only overestimate.
  */
-const containersIn = (json: string): number => {
+const countsIn = (json: string): JsonCounts => {
+	const { length } = json;
 	let containers = 0;
-	for (let index = 0; index < json.length; index++) {
+	let indexKeys = 0;
+	let index = 0;
+	while (index < length) {
 		const code = json.charCodeAt(index);
-		if (code === OPEN_BRACE || code === OPEN_BRACKET) {
-			containers++;
+		if (code === QUOTE) {
+			let end = index + 1;
+			let digitsOnly = true;
+			while (end < length) {
+				const inner = json.charCodeAt(end);
+				if (inner === QUOTE) {
+					break;
+				}
+				if (inner === BACKSLASH) {
+					end += 2;
+					continue;
+				}
+				if (inner < ZERO || inner > NINE) {
+					digitsOnly = false;
+				}
+				end++;
+			}
+			if (digitsOnly && end > index + 1) {
+				let next = end + 1;
+				while (next < length && isWhitespace(json.charCodeAt(next))) {
+					next++;
+				}
+				if (json.charCodeAt(next) === COLON) {
+					indexKeys++;
+				}
+			}
+			index = end + 1;
+		} else {
+			if (code === OPEN_BRACE || code === OPEN_BRACKET) {
+				containers++;
+			}
+			index++;
 		}
 	}
-	return containers;
+	return { containers, indexKeys };
 };
 
 /**
- * Whether a result's JSON can be checked within a heap, with twice the room its characters and its objects and arrays
- * are estimated to need.
+ * Whether a result's JSON can be checked within a heap, with twice the room it is estimated to need.
  *
  * @param json - The result, as JSON.
  * @param heapMb - The worker's heap limit, in MB.
  * @returns `false` for a result to refuse rather than send.
  */
-export const fitsHeap = (json: string, heapMb: number): boolean => heapMbFor(json.length, containersIn(json)) <= heapMb;
+export const fitsHeap = (json: string, heapMb: number): boolean => heapMbFor(json.length, countsIn(json)) <= heapMb;
 
 /**
  * The heap the worker needs to check the largest Arranger-shaped result a client can receive, up to
@@ -93,7 +149,7 @@ export const outputValidationHeapMbFor = (maxResponseBytes: number): number => {
 	const characters = maxResponseBytes / 2;
 	return Math.min(
 		MAX_OUTPUT_VALIDATION_HEAP_MB,
-		Math.ceil(heapMbFor(characters, characters * ARRANGER_CONTAINERS_PER_CHARACTER)),
+		Math.ceil(heapMbFor(characters, { containers: characters * ARRANGER_CONTAINERS_PER_CHARACTER, indexKeys: 0 })),
 	);
 };
 

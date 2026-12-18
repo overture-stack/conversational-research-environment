@@ -130,13 +130,29 @@ suite('McpHost', () => {
 		test('denied by the policy', async () => {
 			const executedBefore = server.executed.length;
 			const { message, result } = await callOnce(name('lookup'), { id: '1' }, { approvalPolicy: () => 'deny' });
-			assert.equal(message?.output, TOOL_MESSAGES.denied);
+			assert.equal(message?.output, TOOL_MESSAGES.denied.policy);
 			assert.deepEqual(result?.outcome, { outcome: 'denied', by: 'policy' });
 			assert.equal(server.executed.length, executedBefore);
 		});
 
-		test('denied when the policy throws', async () => {
-			const { result } = await callOnce(
+		test('denied by the person', async () => {
+			const { message, result } = await callOnce(
+				name('lookup'),
+				{ id: '1' },
+				{ approvalPolicy: () => 'ask' },
+				(harness) =>
+					harness.on((event, host) => {
+						if (event.type === 'approval_required') {
+							host.respond(event.id, { approve: false });
+						}
+					}),
+			);
+			assert.equal(message?.output, TOOL_MESSAGES.denied.person);
+			assert.deepEqual(result?.outcome, { outcome: 'denied', by: 'person' });
+		});
+
+		test("denied when the policy throws, keeping the policy's message from the model", async () => {
+			const { message, result } = await callOnce(
 				name('lookup'),
 				{ id: '1' },
 				{
@@ -146,6 +162,7 @@ suite('McpHost', () => {
 				},
 			);
 			assert.deepEqual(result?.outcome, { outcome: 'denied', by: 'policy_error', message: 'policy broke' });
+			assert.equal(message?.output, TOOL_MESSAGES.denied.policy_error);
 		});
 
 		test('malformed, from the provider or from arguments that are not an object', async () => {
@@ -253,7 +270,7 @@ suite('McpHost', () => {
 			await withHost(harness, async (host) => {
 				await host.run({ message: 'go' });
 				const [required] = harness.of('approval_required');
-				assert.equal(outputs(host.state().items)[0]?.output, TOOL_MESSAGES.denied);
+				assert.equal(outputs(host.state().items)[0]?.output, TOOL_MESSAGES.denied.timeout);
 				assert.equal(harness.of('approval_answered')[0]?.timedOut, true);
 				assert.equal(host.respond(required?.id ?? '', { approve: true }), 'timed_out');
 			});

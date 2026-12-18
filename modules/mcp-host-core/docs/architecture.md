@@ -117,6 +117,8 @@ sequenceDiagram
 
 The resolver and the change callback are host-core's own, which is why host-core connects the clients rather than taking connected ones: `McpClient.connect` fixes both at connect. The `fetch` is the host's too, and `ServerConfig.connection` leaves it out, so no server's requests can miss it.
 
+Servers connect in parallel, but `Connections` lists them in the order of `options.servers`, whichever finishes first and across reconnects. That order is the order of the model's tools and of every event listing servers, so two hosts with the same configuration offer the model the same request.
+
 **Tested in** `host.test.ts` (`create`), `crossing.test.ts` (`assertServersApart`, `data crossing`) and `state.test.ts` (`restoreState`).
 
 ## A run
@@ -158,7 +160,7 @@ flowchart TD
     stopped -->|"yes"| cancelled(["cancelled, or time_limit"])
     stopped -->|"no"| turns{"Turn limit reached?"}
     turns -->|"yes"| turnLimit(["turn_limit"])
-    turns -->|"no"| stale["Between turns: re-read servers that<br/>reported a change, emit tools_changed"]
+    turns -->|"no"| stale["Between turns: re-read servers that<br/>reported a change, reconnecting once<br/>after ReconnectRequiredError,<br/>emit tools_changed"]
     stale --> prepare["prepare: fitToWindow, then the request,<br/>with the retry's nudge or new seed"]
     prepare -->|"cannot fit"| window(["context_window"])
     prepare --> request["model_request"]
@@ -174,6 +176,7 @@ flowchart TD
     decide -->|"without a retry"| failed(["output_limit or empty_reply"])
 ```
 
+- **A reconnect keeps the previous client until the new one has connected**, at a run's start and between turns alike. A server that fails to reconnect between turns keeps its previous client and tools, and its error is in `tools_changed`. At a run's start it ends the run with `surface_error`, and the next run tries again. A client that finishes connecting after the host has closed is closed too, never added.
 - **One retry per model step.** `decideReply` retries only a reply to a request that was not itself a retry, so a cut-off reply whose retry comes back empty ends the run.
 - **A retry changes only the request.** The output-limit retry adds `OUTPUT_LIMIT_RETRY_MESSAGE` and lets the provider `reduceReasoning`; the empty-reply retry uses `seed + 1`. The failed attempt stays in the events, never the state.
 - **A retry counts as a turn.**
@@ -208,6 +211,7 @@ flowchart TD
 ```
 
 - **The text the model sees** is the tool's own content only for `result`, plus the server's message for `rejected`. Every other outcome has fixed wording, which is why only those two mark a server as having returned data.
+- **A denial's wording says who or what denied the call**: the person, the approval's timeout, the policy, or a policy that failed. Only the person's says the user declined, and a failed policy's own message stays in the `tool_result` event.
 - **The cap** cuts a tool message to `toolResultMaxChars` with the cut noted. The `tool_result` event keeps the whole outcome.
 - **A call the time limit cut off** gets the transport-error wording, since whether it ran is unknown, not "the user cancelled".
 

@@ -1,7 +1,7 @@
 // Every tool call gets one tool message, with fixed wording so transcripts compare.
 import { type CallOutcome, type CallToolResult } from '@overture-stack/mcp-client';
 
-import { type DENIED_BY, HOST_OUTCOMES } from './constants.js';
+import { DENIED_BY, HOST_OUTCOMES } from './constants.js';
 import { type ObjectValues } from './utils.js';
 /**
  * The fixed wording of every tool message host-core writes itself, so transcripts compare across runs and models.
@@ -17,7 +17,13 @@ export const TOOL_MESSAGES = {
 	transportError: 'No usable answer came back; whether the call ran is unknown',
 	responseTooLarge:
 		'The result was too large to receive. Ask for less: fewer results, fewer fields (especially nested or long-text fields), or fewer aggregations.',
-	denied: 'The user declined the call',
+	/** By who or what denied the call, so the model is never told a person refused a call nobody was asked about. */
+	denied: {
+		[DENIED_BY.PERSON]: 'The user declined the call',
+		[DENIED_BY.POLICY]: 'This call is not permitted',
+		[DENIED_BY.POLICY_ERROR]: 'Approval could not be decided; the call did not run',
+		[DENIED_BY.TIMEOUT]: 'The user did not answer in time; the call did not run',
+	} satisfies Record<ObjectValues<typeof DENIED_BY>, string>,
 	malformed: 'The call could not be parsed',
 	unknownTool: 'There is no tool with this name',
 	notRun: 'The run stopped before this call',
@@ -141,7 +147,7 @@ export const toolMessageFor = (outcome: ToolCallOutcome): ToolMessage => {
 			};
 		// Host-core's own.
 		case HOST_OUTCOMES.DENIED:
-			return { text: TOOL_MESSAGES.denied, isError: true };
+			return { text: TOOL_MESSAGES.denied[outcome.by], isError: true };
 		case HOST_OUTCOMES.MALFORMED:
 			return { text: TOOL_MESSAGES.malformed, isError: true };
 		case HOST_OUTCOMES.UNKNOWN_TOOL:

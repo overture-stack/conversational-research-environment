@@ -421,6 +421,8 @@ Tauri's usual advantage, a smaller app, does not bear on the reason for going de
 
 **Host-core runs in the CRE's main process for the first release, not a utility process**, the separate, less privileged helper process Electron can start. Electron's own guidance recommends a utility process for untrusted services, CPU-intensive tasks or crash-prone components, which describes host-core's job closely: it is the one component that parses two independently untrusted inputs, an MCP server's output and a model's output, both already treated as untrusted (rule 5 in [§1](#1-overview)). But `safeStorage`, Electron's interface to the operating system's keychain, where every token host-core needs is kept, works only in the main process, so isolating host-core would mean the main process reads the keychain and hands tokens to host-core over a channel, rather than host-core reading it directly; main for the first release keeps that simpler. Revisit a utility process if either trigger shows up: the main thread stalling under host-core's own work, or how much a compromise of host-core could reach. The second, in practice: a bug in host-core while it runs in the main process reaches the keychain, the app's windows and its approval dialogues; the same bug in a utility process reaches only the tokens the main process has handed it, not the keychain, the windows or the approval dialogues themselves. If this is revisited: from Electron 46, a utility process's `kill()` sends only SIGTERM, so the main process would need its own way to stop a utility process that does not exit.
 
+**Host-core's network requests go through Chromium's network stack, not Node's**, so they honour the computer's proxy settings and certificates: the app hands both modules Electron's `net.fetch` on a dedicated in-memory session. [`fetch-option.md`](fetch-option.md) records the options weighed, the experiments and the triggers for revisiting it.
+
 The requirements below, and the renderer's in §2.5, use these terms:
 
 | Term                    | Meaning here                                                                                                      |
@@ -627,6 +629,14 @@ Read from the `@modelcontextprotocol/client` 2.3.1 source. Paths are in the SDK 
 | `cacheHints` sets `ttlMs` and `cacheScope`; `handler.notify` publishes list changes                                                                           | `packages/server/src/server/server.ts`, `packages/server/src/server/createMcpHandler.ts`            |
 | Licence: Apache-2.0 for new contributions, MIT for those not relicensed; no NOTICE file                                                                       | `LICENSE`                                                                                           |
 
+Read from the published `@modelcontextprotocol/client` 2.4.0 package, for the `fetch` option ([`fetch-option.md`](fetch-option.md)). Paths are in the package's `dist/`.
+
+| Claim used by the `fetch` option                                                                                                                                                                                   | Where                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The Streamable HTTP transport sends every request through its `fetch` option, including the OAuth discovery, registration and token requests it makes for an `authProvider`, and the `subscriptions/listen` stream | `StreamableHTTPClientTransport` in `index.mjs`: `_fetch` for requests and streams, and `_fetchWithInit`, built from the same `fetch`, for OAuth. `mcp-client`'s `a given fetch` tests confirm it |
+| While fetching protected-resource metadata, a failure that is not a `TypeError` is swallowed, and the server's own origin is taken as the authorization server                                                     | `discoverOAuthServerInfo` and `authInternal`, `public-CvV4ZHkX.mjs`                                                                                                                              |
+| A `fetch` that rejects while the client connects is reported as an `SdkError`, "Version negotiation probe failed", with the rejection as its `cause`                                                               | `Client.connect`, `public-CvV4ZHkX.mjs`                                                                                                                                                          |
+
 ---
 
 ## 5. Open Questions
@@ -684,6 +694,10 @@ Each item states the question, a recommendation, why, and the exact choice left 
     - **Recommended:** when the configured endpoint is an Ollama server, use its native API only to read the loaded context window (`/api/ps`) and the model's digest (`/api/tags`), and keep every model call on the one Chat Completions provider.
     - **Why:** the person may configure any OpenAI-compatible endpoint ([§2.2](#llm-provider-interface)), so host-core manages the window itself whatever the server, and a native provider would be a second adapter to keep in step for Ollama alone. Phase 0 already worked this way: model calls through `/v1`, and the loaded window read from `/api/ps`.
     - **Team decision:** whether to add a native Ollama provider, which sets the window per request, if the [Context window](#context-window) workarounds prove costly while Phase 2 builds them.
+10. **TLS-inspecting proxies.** With `net.fetch`, the app trusts the computer's certificates ([fetch-option.md](fetch-option.md)), so an institution's TLS-inspecting proxy can read the conversation, the person's bearer tokens and controlled data. Node's `fetch` refuses such a proxy, but only because it doesn't trust the computer's certificates.
+    - **Recommended:** settle it with the deployments' data-access agreements before any release claims support for controlled data. Until then, the app trusts what the computer trusts.
+    - **Why:** whether a third party may decrypt that traffic is for those agreements to say. A person can't see the decryption, and refusing every inspecting proxy would break the app on the networks `net.fetch` was chosen for.
+    - **Team decision:** whether connections to servers holding controlled data may pass through a TLS-inspecting proxy, and if not, whether the app refuses them or warns the person.
 
 ---
 

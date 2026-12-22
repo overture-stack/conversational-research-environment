@@ -12,6 +12,7 @@
 	},
 	"workspaces": [
 		"apps/desktop",
+		"apps/mcp-cli",
 		"modules/mcp-client",
 		"modules/mcp-host-core"
 	],

@@ -1,0 +1,17 @@
+{
+	"cases": [
+		{
+			"id": "r3-tp53-total",
+			"category": "answerable",
+			"intent": "How many TP53 records the mutation catalogue holds",
+			"phrasings": ["In the mutation catalogue, how many records have hugo_symbol TP53? I only need the total."],
+			"elicitationPolicy": "accept",
+			"expect": {
+				"catalogue": "mutation",
+				"result": { "total": 33 }
+			},
+			"budget": { "maxToolCalls": 15, "maxTurns": 15 },
+			"notes": "Spike R3's second series: the smoke case's intent, phrased with the field name, which reached the right total in a probe run. 33 includes the duplicate TP53 row in laml.MutationFrequency.2026.csv (see smoke.json)."
+		}
+	]
+}
